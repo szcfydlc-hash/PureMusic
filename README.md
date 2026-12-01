@@ -59,8 +59,7 @@
 
 
 ## 下载与安装
-
-1. 前往本仓库右侧 [suspicious link removed] 页面下载最新正式版 `PureMusic-v1.4.apk`。
+1. 前往本仓库右侧 [suspicious link removed] 页面下载最新正式版 `PureMusic`。
 2. 授予本地音频读取权限后，自动扫描手机本地音乐文件夹（可在「设置 → 曲库」中过滤短音频或屏蔽特定目录）。
 
 ## 技术栈
