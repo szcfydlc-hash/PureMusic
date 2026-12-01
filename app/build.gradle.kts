@@ -12,8 +12,8 @@ android {
         applicationId = "com.puremusic.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 116
-        versionName = "1.26"
+        versionCode = 117
+        versionName = "1.27"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.common)
+    implementation("io.github.eugenedibtsev:media3-decoder-ape:1.0.0")
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.coil.compose)

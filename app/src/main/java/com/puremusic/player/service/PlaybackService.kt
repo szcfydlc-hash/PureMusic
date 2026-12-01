@@ -18,6 +18,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -68,7 +71,9 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        val mediaSourceFactory = DefaultMediaSourceFactory(this, createExtractorsFactory())
         val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -168,6 +173,23 @@ class PlaybackService : MediaSessionService() {
             mediaSession = null
         }
         super.onDestroy()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun createExtractorsFactory(): ExtractorsFactory {
+        val candidates = listOf(
+            "io.github.eugenedibtsev.media3.ape.ApeSupport",
+            "io.github.eugenedibtsev.media3.decoder.ape.ApeSupport",
+        )
+        for (clsName in candidates) {
+            val factory = runCatching {
+                Class.forName(clsName)
+                    .getMethod("extractorsFactory")
+                    .invoke(null) as? ExtractorsFactory
+            }.getOrNull()
+            if (factory != null) return factory
+        }
+        return DefaultExtractorsFactory()
     }
 }
 
