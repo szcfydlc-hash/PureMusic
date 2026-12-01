@@ -24,6 +24,34 @@ jobs:
         with:
           gradle-version: 8.10.2
 
+      - name: Build Native APE Decoder AAR (MACLib BSD-3 + Apache-2.0)
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;27.0.12077973" "cmake;3.22.1" || true
+          rm -rf /tmp/media3-decoder-ape
+          git clone --depth 1 https://github.com/eugenedibtsev/media3-decoder-ape.git /tmp/media3-decoder-ape
+          cd /tmp/media3-decoder-ape/media3-decoder-ape/src/main/jni
+          chmod +x download_maclib.sh && ./download_maclib.sh
+          cd /tmp/media3-decoder-ape
+          chmod +x gradlew && ./gradlew :media3-decoder-ape:assembleRelease --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/app/libs"
+          cp /tmp/media3-decoder-ape/media3-decoder-ape/build/outputs/aar/media3-decoder-ape-release.aar "$GITHUB_WORKSPACE/app/libs/media3-decoder-ape.aar"
+          ls -lh "$GITHUB_WORKSPACE/app/libs/media3-decoder-ape.aar"
+
+      - name: Download Open-Source Fonts (SIL OFL)
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          curl -fSL --retry 3 --connect-timeout 15 \
+            "https://github.com/lxgw/LxgwWenKai-Lite/releases/latest/download/LXGWWenKaiLite-Regular.ttf" \
+            -o app/src/main/assets/fonts/lxgw_wenkai_lite.ttf || true
+          curl -fSL --retry 3 --connect-timeout 15 \
+            "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay-Italic%5Bwght%5D.ttf" \
+            -o app/src/main/assets/fonts/playfair_italic.ttf || true
+          curl -fSL --retry 3 --connect-timeout 15 \
+            "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" \
+            -o app/src/main/assets/fonts/inter_regular.ttf || true
+          ls -lh app/src/main/assets/fonts || true
+
       - name: Generate Release Signing Keystore
         run: |
           keytool -genkeypair -v \
@@ -41,9 +69,19 @@ jobs:
           KEY_PASSWORD: puremusic123
         run: gradle assembleRelease --stacktrace
 
-      - name: Upload Release APK
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload Release APK (Recommended)
         uses: actions/upload-artifact@v4
         with:
           name: PureMusic-release-apk
           path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PureMusic-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
