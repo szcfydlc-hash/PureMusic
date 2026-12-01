@@ -78,6 +78,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -225,7 +237,32 @@ fun SettingsScreen(
     var glassLevelMenuExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    var activeAnchor by remember { mutableStateOf(0) }
+    var activeAnchor by remember { mutableIntStateOf(0) }
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val visibleItems = layoutInfo.visibleItemsInfo
+            val atBottom = !listState.canScrollForward && totalItems > 0
+            if (atBottom) {
+                (totalItems - 1).coerceAtLeast(0)
+            } else if (visibleItems.isEmpty()) {
+                0
+            } else {
+                val triggerPx = 48
+                val current = visibleItems.lastOrNull { it.offset <= triggerPx } ?: visibleItems.first()
+                current.index.coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+            }
+        }
+            .distinctUntilChanged()
+            .collect { detectedIdx ->
+                if (programmaticTarget == null) {
+                    activeAnchor = detectedIdx
+                }
+            }
+    }
 
     val settingsContext = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -280,41 +317,84 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                val quickTabs = listOf("外观" to 0, "排印" to 1, "曲库" to 2, "音效" to 3)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                val quickTabs = listOf("外观" to 0, "排印" to 1, "曲库" to 2, "音效" to 3, "关于" to 4)
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(0.75.dp, outlineColor, RoundedCornerShape(16.dp))
+                        .padding(3.dp),
                 ) {
-                    quickTabs.forEach { (label, idx) ->
-                        val selected = activeAnchor == idx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                )
-                                .border(
-                                    width = if (selected) 0.dp else 0.75.dp,
-                                    color = if (selected) Color.Transparent else outlineColor,
-                                    shape = RoundedCornerShape(16.dp),
-                                )
-                                .clickable {
-                                    activeAnchor = idx
-                                    coroutineScope.launch { listState.animateScrollToItem(idx) }
-                                }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    val tabWidth = maxWidth / quickTabs.size
+                    val sliderOffset by animateDpAsState(
+                        targetValue = tabWidth * activeAnchor.coerceIn(0, quickTabs.lastIndex),
+                        animationSpec = spring(
+                            dampingRatio = 0.85f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        label = "anchorSliderOffset",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .offset(x = sliderOffset)
+                            .width(tabWidth)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        quickTabs.forEach { (label, idx) ->
+                            val selected = activeAnchor == idx
+                            val textColor by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "anchorTextColor_$idx",
                             )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        activeAnchor = idx
+                                        programmaticTarget = idx
+                                        coroutineScope.launch {
+                                            try {
+                                                listState.animateScrollToItem(idx)
+                                            } finally {
+                                                programmaticTarget = null
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = textColor,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
+            }
+            val showHeaderDivider by remember {
+                derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
+            }
+            if (showHeaderDivider) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = outlineColor.copy(alpha = 0.55f),
+                )
             }
 
             LazyColumn(
@@ -1598,8 +1678,10 @@ fun SettingsScreen(
                     onClick = onResetAppearance,
                 )
             }
-
-
+                    }
+                }
+                item(key = "sec_about") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Card 7: 关于
             SettingsSectionHeader("关于")
             BookSettingsCard(
@@ -1626,7 +1708,7 @@ fun SettingsScreen(
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text(
-                            text = "v1.29",
+                            text = "v1.30",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,

@@ -1387,7 +1387,7 @@ private fun InteractivePosterWallHeader(
                     PosterWallTile(
                         song = tileSong,
                         isCurrent = tileSong.id == currentSong.id,
-                        onClick = { onSelectSong(tileSong) },
+                        onSelect = { onSelectSong(tileSong) },
                     )
                 }
             }
@@ -1481,13 +1481,16 @@ private fun InteractivePosterWallHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PosterWallTile(
     song: Song,
     isCurrent: Boolean,
-    onClick: () -> Unit,
+    onSelect: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val hapticEnabled = LocalHapticEnabled.current
     val request = remember(song.id, song.albumArtUri) {
         val cacheKey = "tile_${song.id}_${song.albumArtUri}"
         ImageRequest.Builder(context)
@@ -1504,7 +1507,19 @@ private fun PosterWallTile(
             .aspectRatio(1f)
             .clip(RectangleShape)
             .background(Color.White.copy(alpha = if (isCurrent) 1f else 0.92f))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+                onDoubleClick = {
+                    if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect()
+                },
+                onLongClick = {
+                    if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSelect()
+                },
+            )
             .padding(if (isCurrent) 1.5.dp else 1.dp),
     ) {
         SubcomposeAsyncImage(
