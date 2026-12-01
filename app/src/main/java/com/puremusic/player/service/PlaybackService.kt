@@ -176,21 +176,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun createExtractorsFactory(): ExtractorsFactory {
-        val candidates = listOf(
-            "io.github.eugenedibtsev.media3.ape.ApeSupport",
-            "io.github.eugenedibtsev.media3.decoder.ape.ApeSupport",
-        )
-        for (clsName in candidates) {
-            val factory = runCatching {
-                Class.forName(clsName)
-                    .getMethod("extractorsFactory")
-                    .invoke(null) as? ExtractorsFactory
-            }.getOrNull()
-            if (factory != null) return factory
-        }
-        return DefaultExtractorsFactory()
-    }
+    private fun createExtractorsFactory(): ExtractorsFactory = DefaultExtractorsFactory()
 }
 
 @UnstableApi
