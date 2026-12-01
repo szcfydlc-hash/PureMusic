@@ -10,13 +10,13 @@ android {
 
     defaultConfig {
         applicationId = "com.puremusic.player"
-        minSdk = 21
+        minSdk = 26
         targetSdk = 35
-        versionCode = 117
-        versionName = "1.27-car"
+        versionCode = 119
+        versionName = "1.29"
 
         ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+            abiFilters += listOf("arm64-v8a")
         }
 
         vectorDrawables {
@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.common)
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.coil.compose)

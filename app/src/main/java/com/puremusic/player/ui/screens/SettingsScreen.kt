@@ -1626,7 +1626,7 @@ fun SettingsScreen(
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text(
-                            text = "v1.04",
+                            text = "v1.29",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
@@ -1646,7 +1646,7 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "PURE MUSIC · 本地离线 · 零广告 · 开源组件遵循 Apache-2.0（详见随包 THIRD_PARTY_LICENSES.txt）",
+                    text = "PURE MUSIC · 本地离线 · 零广告\n开源许可：Monkey's Audio (MACLib) © Matthew T. Ashland (3-Clause BSD)；media3-decoder-ape / AndroidX Media3 / Jetpack Compose (Apache-2.0)，完整声明见 THIRD_PARTY_LICENSES.txt。",
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                 )

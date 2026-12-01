@@ -22,7 +22,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.net.Uri
-import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import com.puremusic.player.MainActivity
@@ -58,13 +57,8 @@ open class PureMusicWidgetProvider : AppWidgetProvider() {
                 val serviceIntent = Intent(context, PlaybackService::class.java).apply {
                     action = intent.action
                 }
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(serviceIntent)
-                    } else {
-                        context.startService(serviceIntent)
-                    }
-                }.onFailure { runCatching { context.startService(serviceIntent) } }
+                runCatching { context.startForegroundService(serviceIntent) }
+                    .onFailure { runCatching { context.startService(serviceIntent) } }
             }
         }
     }
