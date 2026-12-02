@@ -18,6 +18,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -30,7 +31,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-class PureMusicWidgetProvider : AppWidgetProvider() {
+open class PureMusicWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(
         context: Context,
