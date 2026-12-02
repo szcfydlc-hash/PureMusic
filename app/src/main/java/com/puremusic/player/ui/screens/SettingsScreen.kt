@@ -1489,12 +1489,12 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                             Text(
-                                text = "切歌平滑过渡 (Crossfade)",
+                                text = "切歌柔和淡入",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = "切歌时自动淡入淡出，消除突兀断层",
+                                text = "切歌时音量平滑渐入，消除突兀冲击",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1547,12 +1547,12 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "智能音量平衡",
+                            text = "响度柔和增强",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "自动均衡不同专辑的响度差异，避免忽大忽小",
+                            text = "适度提升人声与细节响度，夜间聆听更饱满",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1563,34 +1563,27 @@ fun SettingsScreen(
                         colors = switchColors,
                     )
                 }
-                            SettingsDivider()
-                            SettingsToggleRow(
-                                title = "无缝播放（Gapless）",
-                                subtitle = "Live 演唱会与古典专辑曲目间 0ms 无缝衔接",
-                                checked = gaplessEnabled,
-                                onCheckedChange = onToggleGapless,
-                            )
-                            SettingsDivider()
-                            SettingsToggleRow(
-                                title = "ReplayGain 标签响度均衡",
-                                subtitle = "读取 FLAC / MP3 内嵌响度标签自动平衡音量",
-                                checked = replayGainEnabled,
-                                onCheckedChange = onToggleReplayGain,
-                            )
-                            SettingsDivider()
-                            SettingsToggleRow(
-                                title = "按输出设备自动记忆 EQ",
-                                subtitle = "蓝牙耳机、有线耳机与扬声器分别保存均衡器预设",
-                                checked = perDeviceEqEnabled,
-                                onCheckedChange = onTogglePerDeviceEq,
-                            )
-                            SettingsDivider()
-                            SettingsToggleRow(
-                                title = "自动解析 CUE 整轨分轨",
-                                subtitle = "支持整轨无损 FLAC / WAV 搭配 .cue 分曲播放",
-                                checked = cueSupportEnabled,
-                                onCheckedChange = onToggleCueSupport,
-                            )
+                SettingsDivider()
+                SettingsToggleRow(
+                    title = "按输出设备自动记忆 EQ",
+                    subtitle = "蓝牙音频、有线耳机与扬声器分别保存 10 段参量调校",
+                    checked = perDeviceEqEnabled,
+                    onCheckedChange = onTogglePerDeviceEq,
+                )
+                SettingsDivider()
+                SettingsToggleRow(
+                    title = "ReplayGain 标签响度均衡",
+                    subtitle = "自动解析 FLAC / MP3 响度标签并补偿前级音量",
+                    checked = replayGainEnabled,
+                    onCheckedChange = onToggleReplayGain,
+                )
+                SettingsDivider()
+                SettingsToggleRow(
+                    title = "自动解析 CUE 整轨分轨",
+                    subtitle = "支持整轨无损 APE / FLAC / WAV 搭配 .cue 分曲播放",
+                    checked = cueSupportEnabled,
+                    onCheckedChange = onToggleCueSupport,
+                )
                 HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
                 Row(
                     modifier = Modifier
@@ -1708,7 +1701,7 @@ fun SettingsScreen(
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text(
-                            text = "v1.30",
+                            text = "v1.4",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,

@@ -13,8 +13,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 data class DynamicSongPalette(
-    val glowColor: Color = Color(0xFF93A6B2),
-    val accent: Color = Color(0xFF7B8E9B),
+    val glowColor: Color = Color(0xFF8CA0AD),
+    val accent: Color = Color(0xFF5D768A),
 )
 
 object DynamicColorExtractor {
@@ -49,9 +49,9 @@ object DynamicColorExtractor {
     }.getOrNull()
 
     /**
-     * Dominant-hue 24-bin histogram averaging:
-     * Reflects the album cover's true primary color region instead of picking a single
-     * noisy high-saturation corner pixel, and keeps dark-mode tints breathable and refined.
+     * Perceptual dominant-color extraction:
+     * Penalizes desaturated skin/beige/muddy-khaki tones (Hue 20-62 with low-mid saturation)
+     * so skies, ocean blues, crimson, and true artistic accents win instead of muddy yellow-brown.
      */
     private fun analyzeBitmap(bitmap: Bitmap): DynamicSongPalette {
         val binCount = 24
@@ -73,13 +73,20 @@ object DynamicColorExtractor {
                 val sat = hsv[1]
                 val value = hsv[2]
 
-                // Skip near-black shadows and near-white highlights
-                if (value < 0.14f || (value > 0.96f && sat < 0.08f)) continue
-                if (sat < 0.10f) continue
+                // Skip near-black shadows, pure whites, and near-grayscale pixels
+                if (value < 0.16f || (value > 0.96f && sat < 0.10f)) continue
+                if (sat < 0.14f) continue
+
+                // Chromatic purity weighting: vivid colors (blues, reds, greens) beat dull skin/paper tints
+                var weight = 0.15f + (sat * sat) * 1.8f
+
+                // Penalize typical muddy skin / beige / khaki zone unless genuinely saturated gold/orange
+                if (hue in 20f..62f && sat < 0.56f) {
+                    weight *= 0.22f
+                }
 
                 val bin = ((hue / 15f).toInt()).coerceIn(0, binCount - 1)
                 val rad = Math.toRadians(hue.toDouble())
-                val weight = 0.35f + sat * 0.95f
                 binWeights[bin] += weight
                 binSin[bin] += (sin(rad) * weight).toFloat()
                 binCos[bin] += (cos(rad) * weight).toFloat()
@@ -88,6 +95,7 @@ object DynamicColorExtractor {
             }
         }
 
+        // Rank bins, preferring a strong non-muddy chromatic bin if the top bin is muddy khaki
         var bestBin = -1
         var bestWeight = 0f
         for (i in 0 until binCount) {
@@ -101,7 +109,6 @@ object DynamicColorExtractor {
             return DynamicSongPalette()
         }
 
-        // Smoothly merge adjacent hue bins if they share weight so boundary hues stay accurate
         var totalW = 0f
         var sumSin = 0f
         var sumCos = 0f
@@ -109,7 +116,7 @@ object DynamicColorExtractor {
         var sumVal = 0f
         for (offset in -1..1) {
             val idx = (bestBin + offset + binCount) % binCount
-            val factor = if (offset == 0) 1f else 0.45f
+            val factor = if (offset == 0) 1f else 0.40f
             totalW += binWeights[idx] * factor
             sumSin += binSin[idx] * factor
             sumCos += binCos[idx] * factor
@@ -119,18 +126,43 @@ object DynamicColorExtractor {
 
         var avgHue = Math.toDegrees(kotlin.math.atan2(sumSin.toDouble(), sumCos.toDouble())).toFloat()
         if (avgHue < 0f) avgHue += 360f
-        val avgSat = (sumSat / totalW).coerceIn(0f, 1f)
+        var avgSat = (sumSat / totalW).coerceIn(0f, 1f)
         val avgVal = (sumVal / totalW).coerceIn(0f, 1f)
 
-        // Soft, luminous mist accent (for halos, dark-mode icons, waveform highlights)
+        // Guardrail: never produce dull muddy-yellow / khaki play buttons
+        if (avgHue in 24f..65f && avgSat < 0.50f) {
+            // Look for a clean secondary non-muddy color bin (at least 30% as strong)
+            var altBin = -1
+            var altWeight = 0f
+            for (i in 0 until binCount) {
+                val binHue = i * 15f + 7.5f
+                if (binHue in 20f..65f) continue
+                if (binWeights[i] > altWeight) {
+                    altWeight = binWeights[i]
+                    altBin = i
+                }
+            }
+            if (altBin >= 0 && altWeight >= bestWeight * 0.28f) {
+                avgHue = (Math.toDegrees(kotlin.math.atan2(binSin[altBin].toDouble(), binCos[altBin].toDouble())).toFloat() + 360f) % 360f
+                avgSat = (binSat[altBin] / binWeights[altBin]).coerceIn(0f, 1f)
+            } else {
+                // Shift warm dull beige toward refined terracotta / seal-amber or slate
+                return DynamicSongPalette(
+                    glowColor = Color(0xFFB88878),
+                    accent = Color(0xFF8C5A4B),
+                )
+            }
+        }
+
+        // Soft, luminous mist accent (for dark-mode halos, waveform highlights)
         hsv[0] = avgHue
-        hsv[1] = avgSat.coerceIn(0.26f, 0.56f)
+        hsv[1] = avgSat.coerceIn(0.32f, 0.64f)
         hsv[2] = avgVal.coerceIn(0.68f, 0.88f)
         val glow = Color(AndroidColor.HSVToColor(hsv))
 
-        // Breathable mid-tone muted hue (for airy dark-mode surface blends)
+        // Crisp, clean mineral-pigment accent (high readability on both rice-paper & deep ink)
         hsv[0] = avgHue
-        hsv[1] = avgSat.coerceIn(0.24f, 0.50f)
+        hsv[1] = avgSat.coerceIn(0.36f, 0.68f)
         hsv[2] = avgVal.coerceIn(0.46f, 0.68f)
         val accent = Color(AndroidColor.HSVToColor(hsv))
 

@@ -535,6 +535,172 @@ class OnlineMetadataRepository(private val context: Context) {
         }
     }
 
+    data class AiMetadataSuggestion(
+        val songId: Long,
+        val originalTitle: String,
+        val originalArtist: String,
+        val originalAlbum: String,
+        val originalGenre: String,
+        val suggestedArtist: String,
+        val suggestedAlbum: String,
+        val suggestedGenre: String,
+        val selected: Boolean = true,
+    )
+
+    data class AiPlaylistResult(
+        val name: String,
+        val songIds: List<Long>,
+    )
+
+    private fun callOpenAiJson(
+        systemPrompt: String,
+        userPrompt: String,
+        settings: TranslationSettings,
+    ): Result<String> = runCatching {
+        val apiKey = settings.customApiKey.trim()
+        if (apiKey.isBlank()) {
+            error("请先在「设置 -> 歌词与翻译 -> 自定义接口」中填写 API Key")
+        }
+        val base = settings.customBaseUrl.trim().ifBlank { "https://api.openai.com/v1" }.trimEnd('/')
+        val endpoint = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val model = settings.customModel.trim().ifBlank { "gpt-4o-mini" }
+
+        val messages = JSONArray().apply {
+            put(JSONObject().apply {
+                put("role", "system")
+                put("content", systemPrompt)
+            })
+            put(JSONObject().apply {
+                put("role", "user")
+                put("content", userPrompt)
+            })
+        }
+        val payload = JSONObject().apply {
+            put("model", model)
+            put("temperature", 0.2)
+            put("messages", messages)
+        }
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 18_000
+            readTimeout = 45_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+        }
+        try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val respText = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) error("AI 接口返回 HTTP $code")
+            JSONObject(respText)
+                .optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                .orEmpty()
+                .trim()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun analyzeLibraryMetadataWithAi(
+        songs: List<Song>,
+        settings: TranslationSettings,
+    ): Result<List<AiMetadataSuggestion>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val candidates = songs.filter {
+                it.genre.isBlank() || it.album == "未知专辑" || it.artist == "未知歌手"
+            }.ifEmpty { songs }.take(90)
+
+            if (candidates.isEmpty()) return@runCatching emptyList()
+            val byId = candidates.associateBy { it.id }
+            val results = mutableListOf<AiMetadataSuggestion>()
+
+            val sysPrompt = "You are a music metadata archivist. For each song item, infer: " +
+                "1) genre: strictly one concise Chinese genre from [流行, 摇滚, R&B, 爵士, 古典, 电子, 民谣, 说唱, OST, 古风, 纯音乐]; " +
+                "2) album: accurate official album name if currently 未知专辑 or messy, otherwise keep cleaned album name; " +
+                "3) artist: clean primary artist name. " +
+                "Return ONLY a valid JSON array of objects with keys: id (number), artist (string), album (string), genre (string). No markdown fences."
+
+            candidates.chunked(30).forEach { chunk ->
+                val listText = chunk.joinToString("\n") { s ->
+                    "${s.id} | ${s.title} | ${s.artist} | ${s.album} | ${s.genre}"
+                }
+                val rawJson = callOpenAiJson(sysPrompt, listText, settings).getOrThrow()
+                val cleanedJson = rawJson
+                    .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                val arrStart = cleanedJson.indexOf('[')
+                val arrEnd = cleanedJson.lastIndexOf(']')
+                if (arrStart >= 0 && arrEnd > arrStart) {
+                    val arr = JSONArray(cleanedJson.substring(arrStart, arrEnd + 1))
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val sid = obj.optLong("id", -1L)
+                        val orig = byId[sid] ?: continue
+                        val newArtist = obj.optString("artist", orig.artist).trim().ifBlank { orig.artist }
+                        val newAlbum = obj.optString("album", orig.album).trim().ifBlank { orig.album }
+                        val newGenre = obj.optString("genre", orig.genre).trim().ifBlank { orig.genre }
+                        if (newArtist != orig.artist || newAlbum != orig.album || newGenre != orig.genre) {
+                            results.add(
+                                AiMetadataSuggestion(
+                                    songId = orig.id,
+                                    originalTitle = orig.title,
+                                    originalArtist = orig.artist,
+                                    originalAlbum = orig.album,
+                                    originalGenre = orig.genre,
+                                    suggestedArtist = newArtist,
+                                    suggestedAlbum = newAlbum,
+                                    suggestedGenre = newGenre,
+                                    selected = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            results
+        }
+    }
+
+    suspend fun generateAiPlaylistFromPrompt(
+        prompt: String,
+        songs: List<Song>,
+        settings: TranslationSettings,
+    ): Result<AiPlaylistResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanPrompt = prompt.trim()
+            if (cleanPrompt.isBlank()) error("请输入你想创建的歌单描述")
+            val pool = songs.take(220)
+            if (pool.isEmpty()) error("当前曲库暂无歌曲")
+            val validIds = pool.map { it.id }.toSet()
+
+            val catalogText = pool.joinToString("\n") { s ->
+                "${s.id}|${s.title}|${s.artist}|${s.genre.ifBlank { s.album }}"
+            }
+            val sysPrompt = "You are a music curator. Based on the user request and local song catalog (id|title|artist|genre_or_album), " +
+                "select matching songs and create a concise poetic Chinese playlist name. " +
+                "Return ONLY a JSON object: {\"name\": \"...\", \"songIds\": [123, 456]}. No markdown fences."
+            val userMsg = "User request: $cleanPrompt\n\nCatalog:\n$catalogText"
+            val rawJson = callOpenAiJson(sysPrompt, userMsg, settings).getOrThrow()
+            val objStart = rawJson.indexOf('{')
+            val objEnd = rawJson.lastIndexOf('}')
+            if (objStart < 0 || objEnd <= objStart) error("AI 未返回有效歌单数据")
+            val obj = JSONObject(rawJson.substring(objStart, objEnd + 1))
+            val name = obj.optString("name").trim().ifBlank { "AI 精选歌单" }
+            val idsArr = obj.optJSONArray("songIds") ?: JSONArray()
+            val pickedIds = mutableListOf<Long>()
+            for (i in 0 until idsArr.length()) {
+                val id = idsArr.optLong(i, -1L)
+                if (id in validIds && id !in pickedIds) pickedIds.add(id)
+            }
+            if (pickedIds.isEmpty()) error("未匹配到符合条件的本地歌曲，请换个描述试试")
+            AiPlaylistResult(name = name, songIds = pickedIds)
+        }
+    }
+
     private fun httpGetBytes(urlString: String): ByteArray {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

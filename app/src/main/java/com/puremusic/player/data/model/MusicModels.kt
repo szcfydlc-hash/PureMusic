@@ -16,6 +16,8 @@ data class Song(
     val filePath: String = "",
     val dateAddedSec: Long,
     val genre: String = "",
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = -1L,
 )
 
 data class Album(
@@ -140,13 +142,15 @@ data class EqualizerBand(
 )
 
 data class EqualizerState(
-    val available: Boolean = false,
+    val available: Boolean = true,
     val enabled: Boolean = false,
-    val minBandLevelMb: Int = -1500,
-    val maxBandLevelMb: Int = 1500,
+    val minBandLevelMb: Int = -1200,
+    val maxBandLevelMb: Int = 1200,
+    val preampDb: Float = 0f,
     val bands: List<EqualizerBand> = emptyList(),
     val presets: List<String> = emptyList(),
-    val currentPreset: Int = -1,
+    val currentPreset: Int = 0,
+    val outputDeviceLabel: String = "",
 )
 
 data class PlayerUiState(

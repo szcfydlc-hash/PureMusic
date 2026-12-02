@@ -68,7 +68,7 @@ class MusicRepository(private val context: Context) {
         loadLocalSongs()
     }
 
-    suspend fun loadLocalSongs(): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun loadLocalSongs(cueSupportEnabled: Boolean = true): List<Song> = withContext(Dispatchers.IO) {
         val songs = mutableListOf<Song>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -126,11 +126,13 @@ class MusicRepository(private val context: Context) {
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
-                val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "未知歌曲"
+                val title = cursor.getString(titleCol)?.let(::sanitizeTagText)?.takeIf { it.isNotBlank() } ?: "未知歌曲"
                 val rawArtist = cursor.getString(artistCol)
-                val artist = if (rawArtist.isNullOrBlank() || rawArtist == "<unknown>") "未知歌手" else rawArtist
+                val cleanArtist = rawArtist?.let(::sanitizeTagText).orEmpty()
+                val artist = if (cleanArtist.isBlank() || cleanArtist == "<unknown>") "未知歌手" else cleanArtist
                 val rawAlbum = cursor.getString(albumCol)
-                val album = if (rawAlbum.isNullOrBlank() || rawAlbum == "<unknown>") "未知专辑" else rawAlbum
+                val cleanAlbum = rawAlbum?.let(::sanitizeTagText).orEmpty()
+                val album = if (cleanAlbum.isBlank() || cleanAlbum == "<unknown>") "未知专辑" else cleanAlbum
                 val albumId = cursor.getLong(albumIdCol)
                 val durationMs = cursor.getLong(durationCol)
                 val dateAddedSec = cursor.getLong(dateAddedCol)
@@ -168,7 +170,7 @@ class MusicRepository(private val context: Context) {
                 )
             }
         }
-        songs
+        if (cueSupportEnabled) CueSheetParser.expandSongsWithCue(songs) else songs
     }
 
     fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> = when (order) {
@@ -178,28 +180,65 @@ class MusicRepository(private val context: Context) {
         SortOrder.DATE_ADDED -> songs.sortedByDescending { it.dateAddedSec }
     }
 
+    private val albumNoiseRegex = Regex(
+        "\\s*(?:\\((?:deluxe|remastered|explicit|bonus|special|standard|hi-res|24bit|flac|ape|cd\\d+|disc\\s*\\d+)[^)]*\\)|\\[(?:flac|ape|wav|24bit|hi-res|deluxe|cd\\d+)[^\\]]*\\])\\s*$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun normalizeAlbumKey(album: String, fallbackAlbumId: Long): String {
+        var cleaned = album.trim()
+        while (true) {
+            val next = albumNoiseRegex.replace(cleaned, "").trim()
+            if (next == cleaned) break
+            cleaned = next
+        }
+        if (cleaned.isBlank() || cleaned == "未知专辑") return "__unknown_$fallbackAlbumId"
+        return cleaned.lowercase().replace(Regex("\\s+"), " ")
+    }
+
+    private fun normalizeArtistKey(artist: String): String {
+        val cleaned = artist.trim()
+        if (cleaned.isBlank() || cleaned == "未知歌手") return "未知歌手"
+        return cleaned.lowercase().replace(Regex("\\s+"), " ")
+    }
+
     fun groupByAlbums(songs: List<Song>): List<Album> = songs
-        .groupBy { it.albumId }
+        .groupBy { normalizeAlbumKey(it.album, it.albumId) }
         .values
         .map { albumSongs ->
-            val first = albumSongs.first()
+            val representative = albumSongs.firstOrNull { it.album.isNotBlank() && it.album != "未知专辑" }
+                ?: albumSongs.first()
+            val bestName = albumSongs
+                .map { it.album.trim() }
+                .filter { it.isNotBlank() && it != "未知专辑" }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key ?: representative.album
             Album(
-                id = first.albumId,
-                name = first.album,
-                artist = first.artist,
-                albumArtUri = first.albumArtUri,
+                id = representative.albumId,
+                name = bestName,
+                artist = representative.artist,
+                albumArtUri = representative.albumArtUri,
                 songs = albumSongs.sortedBy { it.title.lowercase() },
             )
         }
         .sortedBy { it.name.lowercase() }
 
     fun groupByArtists(songs: List<Song>): List<Artist> = songs
-        .groupBy { it.artist }
-        .entries
-        .map { (artistName, artistSongs) ->
+        .groupBy { normalizeArtistKey(it.artist) }
+        .values
+        .map { artistSongs ->
+            val displayName = artistSongs
+                .map { it.artist.trim() }
+                .filter { it.isNotBlank() }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key ?: artistSongs.first().artist
             Artist(
-                name = artistName,
-                albumCount = artistSongs.map { it.albumId }.distinct().size,
+                name = displayName,
+                albumCount = artistSongs.map { normalizeAlbumKey(it.album, it.albumId) }.distinct().size,
                 songs = artistSongs.sortedBy { it.title.lowercase() },
             )
         }
@@ -216,6 +255,19 @@ class MusicRepository(private val context: Context) {
             )
         }
         .sortedBy { it.name.lowercase() }
+
+    private fun sanitizeTagText(raw: String): String {
+        if (!raw.contains('\\')) return raw.trim()
+        return raw
+            .replace("\\(", "(")
+            .replace("\\)", ")")
+            .replace("\\[", "[")
+            .replace("\\]", "]")
+            .replace("\\'", "'")
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+            .trim()
+    }
 
     private fun parseFolderInfo(rawPath: String, useRelPath: Boolean): Pair<String, String> {
         if (rawPath.isBlank()) return "本地音乐" to "/"

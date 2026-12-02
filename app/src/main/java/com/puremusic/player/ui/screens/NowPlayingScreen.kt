@@ -3,6 +3,7 @@ package com.puremusic.player.ui.screens
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalView
 import android.app.Activity
+import android.widget.Toast
 import android.net.Uri
 import android.view.WindowManager
 import androidx.compose.runtime.DisposableEffect
@@ -833,13 +834,76 @@ fun NowPlayingScreen(
                                 )
                             }
 
-                            IconButton(onClick = onOpenSettings) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "外观与设置",
-                                    tint = primaryTextColor.copy(alpha = 0.82f),
-                                    modifier = Modifier.size(22.dp),
-                                )
+                            var moreMenuExpanded by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { moreMenuExpanded = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreHoriz,
+                                        contentDescription = "更多操作",
+                                        tint = primaryTextColor.copy(alpha = 0.82f),
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = moreMenuExpanded,
+                                    onDismissRequest = { moreMenuExpanded = false },
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("添加到歌单") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onAddToPlaylist(song)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("更换 / 搜索封面") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onOpenCoverSearch(song)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("搜索 / 匹配歌词") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onOpenLyricsSearch(song)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (sleepTimerRemainingMs != null) {
+                                                    "睡眠定时 (${formatCountdown(sleepTimerRemainingMs)})"
+                                                } else {
+                                                    "睡眠定时关闭"
+                                                },
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onOpenSleepTimer()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("车机驾驶模式") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onToggleCarMode(true)
+                                        },
+                                    )
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("外观与全部设置") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onOpenSettings()
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1366,6 +1430,8 @@ private fun InteractivePosterWallHeader(
         val discSize = min(maxWidth * 0.74f, maxHeight * 0.72f)
 
         Box(modifier = Modifier.fillMaxSize()) {
+            val posterHintContext = LocalContext.current
+            var hasShownPosterTapHint by remember { mutableStateOf(false) }
             LazyHorizontalGrid(
                 rows = GridCells.Fixed(4),
                 state = wallGridState,
@@ -1387,6 +1453,12 @@ private fun InteractivePosterWallHeader(
                     PosterWallTile(
                         song = tileSong,
                         isCurrent = tileSong.id == currentSong.id,
+                        onSingleTapHint = {
+                            if (!hasShownPosterTapHint) {
+                                hasShownPosterTapHint = true
+                                Toast.makeText(posterHintContext, "双击或长按封面切换歌曲", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onSelect = { onSelectSong(tileSong) },
                     )
                 }
@@ -1486,6 +1558,7 @@ private fun InteractivePosterWallHeader(
 private fun PosterWallTile(
     song: Song,
     isCurrent: Boolean,
+    onSingleTapHint: () -> Unit,
     onSelect: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1510,7 +1583,7 @@ private fun PosterWallTile(
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = {},
+                onClick = onSingleTapHint,
                 onDoubleClick = {
                     if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSelect()

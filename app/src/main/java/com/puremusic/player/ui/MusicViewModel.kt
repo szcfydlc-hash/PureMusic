@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -54,7 +55,9 @@ import com.puremusic.player.data.repository.OnlineLyricCandidate
 import com.puremusic.player.data.repository.OnlineMetadataRepository
 import com.puremusic.player.data.repository.SongMetaOverride
 import com.puremusic.player.data.repository.PlaylistRepository
+import com.puremusic.player.data.repository.ReplayGainParser
 import com.puremusic.player.service.AudioEqualizerManager
+import com.puremusic.player.service.BiquadEqEngine
 import com.puremusic.player.service.AudioSpectrumBus
 import com.puremusic.player.service.PlaybackService
 import com.puremusic.player.service.SleepTimerManager
@@ -86,6 +89,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var lastRecordedPlaySongId: Long? = null
     private var fadeInJob: Job? = null
     private var audioSpecJob: Job? = null
+    private var replayGainJob: Job? = null
+    private var lastReplayGainSongId: Long? = null
+
+    private fun Song.toMediaItem(): MediaItem {
+        val builder = MediaItem.Builder()
+            .setMediaId(id.toString())
+            .setUri(contentUri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist(artist)
+                    .setAlbumTitle(album)
+                    .setArtworkUri(albumArtUri)
+                    .build(),
+            )
+        if (clipEndMs > clipStartMs && clipEndMs > 0L) {
+            builder.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clipStartMs.coerceAtLeast(0L))
+                    .setEndPositionMs(clipEndMs)
+                    .build(),
+            )
+        } else if (clipStartMs > 0L) {
+            builder.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clipStartMs)
+                    .build(),
+            )
+        }
+        return builder.build()
+    }
     private var lastSpecSongId: Long? = null
 
     private val _rawSongs = MutableStateFlow<List<Song>>(emptyList())
@@ -116,6 +150,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val isSearchingLyrics: StateFlow<Boolean> = _isSearchingLyrics.asStateFlow()
     private val _lyricSearchError = MutableStateFlow<String?>(null)
     val lyricSearchError: StateFlow<String?> = _lyricSearchError.asStateFlow()
+
+    private val _aiSuggestions = MutableStateFlow<List<OnlineMetadataRepository.AiMetadataSuggestion>>(emptyList())
+    val aiSuggestions: StateFlow<List<OnlineMetadataRepository.AiMetadataSuggestion>> = _aiSuggestions.asStateFlow()
+
+    private val _isAiAnalyzing = MutableStateFlow(false)
+    val isAiAnalyzing: StateFlow<Boolean> = _isAiAnalyzing.asStateFlow()
+
+    private val _aiStatusMessage = MutableStateFlow<String?>(null)
+    val aiStatusMessage: StateFlow<String?> = _aiStatusMessage.asStateFlow()
+
+    private val _isAiPlaylistGenerating = MutableStateFlow(false)
+    val isAiPlaylistGenerating: StateFlow<Boolean> = _isAiPlaylistGenerating.asStateFlow()
 
     private val _isTranslatingLyrics = MutableStateFlow(false)
     val isTranslatingLyrics: StateFlow<Boolean> = _isTranslatingLyrics.asStateFlow()
@@ -559,9 +605,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         override fun onRepeatModeChanged(repeatMode: Int) {
             syncPlayerSnapshot()
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val songTitle = _playerState.value.currentSong?.title ?: "当前曲目"
+            Toast.makeText(
+                getApplication(),
+                "无法解码「$songTitle」，请检查音频文件是否损坏",
+                Toast.LENGTH_SHORT,
+            ).show()
+            syncPlayerSnapshot()
+        }
     }
 
     init {
+        AudioEqualizerManager.init(getApplication())
+        viewModelScope.launch {
+            playlistRepository.perDeviceEqEnabledFlow.collect { enabled ->
+                AudioEqualizerManager.setPerDeviceEqEnabled(enabled)
+            }
+        }
         viewModelScope.launch {
             playlistRepository.ensureV8BookStyleEpoch()
             _customCovers.value = onlineMetadataRepository.loadAllCustomCovers()
@@ -616,20 +678,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val startIdx = finalQueue.indexOfFirst { it.id == targetSong.id }.coerceAtLeast(0)
 
             activeQueueSongs = finalQueue
-            val mediaItems = finalQueue.map { song ->
-                MediaItem.Builder()
-                    .setMediaId(song.id.toString())
-                    .setUri(song.contentUri)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(song.title)
-                            .setArtist(song.artist)
-                            .setAlbumTitle(song.album)
-                            .setArtworkUri(song.albumArtUri)
-                            .build(),
-                    )
-                    .build()
-            }
+            val mediaItems = finalQueue.map { it.toMediaItem() }
             controller.setMediaItems(mediaItems, startIdx, snap.lastPositionMs)
             controller.prepare()
             syncPlayerSnapshot()
@@ -648,7 +697,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun loadLibrary() {
         viewModelScope.launch {
             _isLoading.value = true
-            val loaded = runCatching { musicRepository.loadLocalSongs() }.getOrDefault(emptyList())
+            val loaded = runCatching { musicRepository.loadLocalSongs(cueSupportEnabled.value) }.getOrDefault(emptyList())
             _rawSongs.value = loaded
             _isLoading.value = false
             syncPlayerSnapshot()
@@ -677,28 +726,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = query
     }
 
-    fun playSongs(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
+    fun playSongs(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean? = null) {
         if (songs.isEmpty()) return
         val controller = mediaController ?: return
-        val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
-
-        activeQueueSongs = songs
-        val mediaItems = songs.map { song ->
-            MediaItem.Builder()
-                .setMediaId(song.id.toString())
-                .setUri(song.contentUri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(song.title)
-                        .setArtist(song.artist)
-                        .setAlbumTitle(song.album)
-                        .setArtworkUri(song.albumArtUri)
-                        .build(),
-                )
-                .build()
+        val effectiveShuffle = shuffle ?: controller.shuffleModeEnabled
+        val safeIndex = if (shuffle == true && startIndex == 0 && songs.size > 1) {
+            kotlin.random.Random.nextInt(songs.size)
+        } else {
+            startIndex.coerceIn(0, songs.lastIndex)
         }
 
-        controller.shuffleModeEnabled = shuffle
+        if (_singleRepeatRemaining.value > 0) {
+            _singleRepeatRemaining.value = 0
+        }
+
+        activeQueueSongs = songs
+        val mediaItems = songs.map { it.toMediaItem() }
+
+        controller.shuffleModeEnabled = effectiveShuffle
+        if (effectiveShuffle && controller.repeatMode != Player.REPEAT_MODE_ALL) {
+            controller.repeatMode = Player.REPEAT_MODE_ALL
+        }
         controller.setMediaItems(mediaItems, safeIndex, 0L)
         controller.prepare()
         controller.play()
@@ -740,7 +788,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleShuffle() {
         val controller = mediaController ?: return
-        controller.shuffleModeEnabled = !controller.shuffleModeEnabled
+        val nextShuffle = !controller.shuffleModeEnabled
+        controller.shuffleModeEnabled = nextShuffle
+        if (nextShuffle) {
+            if (_singleRepeatRemaining.value > 0) {
+                _singleRepeatRemaining.value = 0
+            }
+            if (controller.repeatMode != Player.REPEAT_MODE_ALL) {
+                controller.repeatMode = Player.REPEAT_MODE_ALL
+            }
+        }
+        syncPlayerSnapshot()
     }
 
     fun cycleRepeatMode() {
@@ -839,6 +897,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setEqualizerBand(bandIndex: Int, levelMb: Int) = AudioEqualizerManager.setBandLevel(bandIndex, levelMb)
 
     fun selectEqualizerPreset(presetIndex: Int) = AudioEqualizerManager.selectPreset(presetIndex)
+
+    fun setEqualizerPreamp(db: Float) = AudioEqualizerManager.setPreampDb(db)
+
+    fun resetEqualizerFlat() = AudioEqualizerManager.resetFlat()
 
     fun createPlaylist(name: String, initialSongIds: List<Long> = emptyList()) {
         viewModelScope.launch { playlistRepository.createPlaylist(name, initialSongIds) }
@@ -981,16 +1043,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setReplayGainEnabled(enabled: Boolean) {
-        AudioEqualizerManager.setVolumeNormalizationEnabled(enabled || volumeNormalizationEnabled.value)
         viewModelScope.launch { playlistRepository.setReplayGainEnabled(enabled) }
+        if (!enabled) {
+            replayGainJob?.cancel()
+            BiquadEqEngine.setReplayGainDb(0f)
+        } else {
+            val cur = _playerState.value.currentSong
+            if (cur != null) {
+                replayGainJob?.cancel()
+                replayGainJob = viewModelScope.launch(Dispatchers.IO) {
+                    val gainDb = ReplayGainParser.readTrackGainDb(getApplication(), cur)
+                    BiquadEqEngine.setReplayGainDb(gainDb)
+                }
+            }
+        }
     }
 
     fun setPerDeviceEqEnabled(enabled: Boolean) {
+        AudioEqualizerManager.setPerDeviceEqEnabled(enabled)
         viewModelScope.launch { playlistRepository.setPerDeviceEqEnabled(enabled) }
     }
 
     fun setCueSupportEnabled(enabled: Boolean) {
-        viewModelScope.launch { playlistRepository.setCueSupportEnabled(enabled) }
+        viewModelScope.launch {
+            playlistRepository.setCueSupportEnabled(enabled)
+            val loaded = runCatching { musicRepository.loadLocalSongs(enabled) }.getOrDefault(emptyList())
+            if (loaded.isNotEmpty()) {
+                _rawSongs.value = loaded
+            }
+        }
     }
 
     suspend fun exportV120BackupJson(): String = playlistRepository.exportAllToJson(allSongs.value)
@@ -1209,6 +1290,74 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun scanLibraryWithAi() {
+        if (_isAiAnalyzing.value) return
+        val songsSnapshot = allSongs.value
+        val tSettings = translationSettings.value
+        viewModelScope.launch {
+            _isAiAnalyzing.value = true
+            _aiStatusMessage.value = "正在智能识别曲库风格与专辑归属..."
+            val res = onlineMetadataRepository.analyzeLibraryMetadataWithAi(songsSnapshot, tSettings)
+            res.onSuccess { list ->
+                _aiSuggestions.value = list
+                _aiStatusMessage.value = if (list.isEmpty()) {
+                    "当前曲库信息已经很规整，无需修改"
+                } else {
+                    "识别完成：发现 ${list.size} 首可优化曲目，请确认后应用"
+                }
+            }.onFailure { err ->
+                _aiStatusMessage.value = err.message ?: "AI 分析失败，请检查网络或接口设置"
+            }
+            _isAiAnalyzing.value = false
+        }
+    }
+
+    fun toggleAiSuggestion(songId: Long) {
+        _aiSuggestions.update { list ->
+            list.map { if (it.songId == songId) it.copy(selected = !it.selected) else it }
+        }
+    }
+
+    fun applySelectedAiSuggestions() {
+        val selectedList = _aiSuggestions.value.filter { it.selected }
+        if (selectedList.isEmpty()) return
+        val byId = allSongs.value.associateBy { it.id }
+        viewModelScope.launch {
+            for (item in selectedList) {
+                val orig = byId[item.songId] ?: continue
+                val ov = SongMetaOverride(
+                    title = orig.title,
+                    artist = item.suggestedArtist,
+                    album = item.suggestedAlbum,
+                    genre = item.suggestedGenre,
+                )
+                onlineMetadataRepository.saveMetaOverride(item.songId, ov)
+            }
+            _metaOverrides.value = onlineMetadataRepository.loadAllMetaOverrides()
+            _aiSuggestions.value = emptyList()
+            _aiStatusMessage.value = "已应用 ${selectedList.size} 首歌曲整理，随时可在歌曲信息中还原"
+            syncPlayerSnapshot()
+        }
+    }
+
+    fun generateAiPlaylist(prompt: String) {
+        if (_isAiPlaylistGenerating.value) return
+        val songsSnapshot = allSongs.value
+        val tSettings = translationSettings.value
+        viewModelScope.launch {
+            _isAiPlaylistGenerating.value = true
+            _aiStatusMessage.value = "正在根据描述挑选本地曲目..."
+            val res = onlineMetadataRepository.generateAiPlaylistFromPrompt(prompt, songsSnapshot, tSettings)
+            res.onSuccess { pl ->
+                playlistRepository.createPlaylist(pl.name, pl.songIds)
+                _aiStatusMessage.value = "已创建歌单「${pl.name}」（共 ${pl.songIds.size} 首）"
+            }.onFailure { err ->
+                _aiStatusMessage.value = err.message ?: "生成歌单失败"
+            }
+            _isAiPlaylistGenerating.value = false
+        }
+    }
+
     fun clearSongMetadata(songId: Long) {
         viewModelScope.launch {
             onlineMetadataRepository.clearMetaOverride(songId)
@@ -1347,6 +1496,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 audioSpecJob?.cancel()
                 audioSpecJob = viewModelScope.launch {
                     _currentAudioSpec.value = musicRepository.extractAudioTechSpec(currentSong)
+                }
+            }
+            if (currentSong.id != lastReplayGainSongId) {
+                lastReplayGainSongId = currentSong.id
+                replayGainJob?.cancel()
+                if (replayGainEnabled.value) {
+                    replayGainJob = viewModelScope.launch(Dispatchers.IO) {
+                        val gainDb = ReplayGainParser.readTrackGainDb(getApplication(), currentSong)
+                        BiquadEqEngine.setReplayGainDb(gainDb)
+                    }
+                } else {
+                    BiquadEqEngine.setReplayGainDb(0f)
                 }
             }
             if (controller.isPlaying && currentSong.id != lastRecordedPlaySongId) {

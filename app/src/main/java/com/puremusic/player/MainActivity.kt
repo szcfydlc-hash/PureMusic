@@ -116,6 +116,7 @@ import com.puremusic.player.ui.components.ConfirmDeletePlaylistDialog
 import com.puremusic.player.ui.components.ConfirmDeleteSongDialog
 import com.puremusic.player.ui.components.RenamePlaylistDialog
 import com.puremusic.player.ui.components.CreatePlaylistDialog
+import com.puremusic.player.ui.components.AiLibraryOrganizerSheet
 import com.puremusic.player.ui.components.EqualizerBottomSheet
 import com.puremusic.player.ui.components.LyricsBottomSheet
 import com.puremusic.player.ui.components.OnlineCoverSearchSheet
@@ -367,6 +368,11 @@ private fun PureMusicApp(
         val playerState by viewModel.playerState.collectAsStateWithLifecycle()
         val currentLyrics by viewModel.currentLyrics.collectAsStateWithLifecycle()
         val equalizerState by viewModel.equalizerState.collectAsStateWithLifecycle()
+        val aiSuggestions by viewModel.aiSuggestions.collectAsStateWithLifecycle()
+        val isAiAnalyzing by viewModel.isAiAnalyzing.collectAsStateWithLifecycle()
+        val aiStatusMessage by viewModel.aiStatusMessage.collectAsStateWithLifecycle()
+        val isAiPlaylistGenerating by viewModel.isAiPlaylistGenerating.collectAsStateWithLifecycle()
+        var showAiOrganizer by remember { mutableStateOf(false) }
         val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
         val lyricSearchResults by viewModel.lyricSearchResults.collectAsStateWithLifecycle()
         val isSearchingLyrics by viewModel.isSearchingLyrics.collectAsStateWithLifecycle()
@@ -727,6 +733,7 @@ private fun PureMusicApp(
                         onOpenEqualizer = { showEqualizer = true },
                         onOpenSleepTimer = { showSleepTimer = true },
                         onOpenThemeSettings = { activeMainTab = MainTab.SETTINGS },
+                        onOpenAiOrganizer = { showAiOrganizer = true },
                         resolveSongsByIds = viewModel::resolveSongsByIds,
                         bottomContentPadding = bottomContentPadding,
                     )
@@ -800,7 +807,7 @@ private fun PureMusicApp(
                     onClose = { showNowPlaying = false },
                     onSelectSongFromWall = { selectedSong ->
                         val idx = allSongs.indexOfFirst { it.id == selectedSong.id }
-                        if (idx >= 0) viewModel.playSongs(allSongs, idx, false)
+                        if (idx >= 0) viewModel.playSongs(allSongs, idx, null)
                     },
                     onTogglePlayPause = viewModel::togglePlayPause,
                     onSkipPrevious = viewModel::skipPrevious,
@@ -941,6 +948,21 @@ private fun PureMusicApp(
             )
         }
 
+        if (showAiOrganizer) {
+            AiLibraryOrganizerSheet(
+                allSongs = allSongs,
+                suggestions = aiSuggestions,
+                isAnalyzing = isAiAnalyzing,
+                isGeneratingPlaylist = isAiPlaylistGenerating,
+                statusMessage = aiStatusMessage,
+                onDismiss = { showAiOrganizer = false },
+                onScanMetadata = viewModel::scanLibraryWithAi,
+                onToggleSuggestion = viewModel::toggleAiSuggestion,
+                onApplySuggestions = viewModel::applySelectedAiSuggestions,
+                onGeneratePlaylist = viewModel::generateAiPlaylist,
+            )
+        }
+
         if (showEqualizer) {
             EqualizerBottomSheet(
                 state = equalizerState,
@@ -948,6 +970,8 @@ private fun PureMusicApp(
                 onToggleEnabled = viewModel::setEqualizerEnabled,
                 onSelectPreset = viewModel::selectEqualizerPreset,
                 onBandLevelChange = viewModel::setEqualizerBand,
+                onPreampChange = viewModel::setEqualizerPreamp,
+                onResetFlat = viewModel::resetEqualizerFlat,
             )
         }
 

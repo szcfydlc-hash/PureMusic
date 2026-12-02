@@ -275,16 +275,52 @@ class LyricsRepository(private val context: Context) {
     }.getOrNull()
 
     private fun decodeHtmlEntities(input: String): String {
-        if (!input.contains('&')) return input
-        return input
-            .replace("&apos;", "'")
-            .replace("&#39;", "'")
-            .replace("&#x27;", "'")
-            .replace("&quot;", "\"")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&nbsp;", " ")
+        var s = input
+        if (s.contains('&')) {
+            s = s
+                .replace("&apos;", "'")
+                .replace("&#39;", "'")
+                .replace("&#x27;", "'")
+                .replace("&quot;", "\"")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&nbsp;", " ")
+        }
+        if (s.contains('\\')) {
+            s = s
+                .replace("\\(", "(")
+                .replace("\\)", ")")
+                .replace("\\[", "[")
+                .replace("\\]", "]")
+                .replace("\\'", "'")
+                .replace("\\\"", "\"")
+        }
+        return s
+    }
+
+    private val leadingCreditRegex = Regex(
+        "^\\s*(?:作词|作曲|编曲|词|曲|演唱|歌手|制作人?|混音|母带|录音|监制|统筹|出品|发行|吉他|贝斯|鼓|弦乐|和声|歌词|Lyricist|Composer|Arranger|Producer|Artist|Title)\\s*[:：].*",
+        RegexOption.IGNORE_CASE,
+    )
+    private val leadingTitleHeaderRegex = Regex("^.+\\s+-\\s+.+$")
+
+    private fun stripLeadingLrcMetadata(lines: List<LyricLine>): List<LyricLine> {
+        if (lines.size <= 2) return lines
+        var startIdx = 0
+        while (startIdx < lines.size - 2) {
+            val line = lines[startIdx]
+            if (line.timeMs > 12_000L) break
+            val txt = line.primaryText.trim()
+            val isCredit = leadingCreditRegex.matches(txt)
+            val isOpeningTitle = line.timeMs <= 2_500L && leadingTitleHeaderRegex.matches(txt) && txt.length <= 90
+            if (isCredit || isOpeningTitle) {
+                startIdx++
+            } else {
+                break
+            }
+        }
+        return if (startIdx > 0) lines.drop(startIdx) else lines
     }
 
     private val enhancedWordRegex = Regex("""<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)""")
@@ -374,12 +410,12 @@ class LyricsRepository(private val context: Context) {
         // 1. Detect TTML word-by-word XML lyrics
         if (raw.contains("<tt", ignoreCase = true) && raw.contains("<p", ignoreCase = true)) {
             val ttml = parseTtml(raw)
-            if (ttml.isNotEmpty()) return ttml
+            if (ttml.isNotEmpty()) return stripLeadingLrcMetadata(ttml)
         }
         // 2. Detect YRC word-by-word lyrics
         if (raw.lineSequence().any { yrcLineRegex.matches(it.trim()) }) {
             val yrc = parseYrc(raw)
-            if (yrc.isNotEmpty()) return yrc
+            if (yrc.isNotEmpty()) return stripLeadingLrcMetadata(yrc)
         }
 
         // 3. Standard & Enhanced LRC (<mm:ss.xx> inline word tags)
@@ -419,7 +455,7 @@ class LyricsRepository(private val context: Context) {
             grouped.getOrPut(timeMs) { mutableListOf() }.add(text to words)
         }
 
-        return grouped.entries.map { (timeMs, items) ->
+        val parsed = grouped.entries.map { (timeMs, items) ->
             LyricLine(
                 timeMs = timeMs,
                 primaryText = items.first().first,
@@ -427,5 +463,6 @@ class LyricsRepository(private val context: Context) {
                 words = items.first().second,
             )
         }
+        return stripLeadingLrcMetadata(parsed)
     }
 }

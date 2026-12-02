@@ -257,16 +257,28 @@ object AudioSpectrumBus {
 @UnstableApi
 class SpectrumAudioProcessor : BaseAudioProcessor() {
 
-    private var smoothedGain = 1.0f
-
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        return when (inputAudioFormat.encoding) {
+        val supported = when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_16BIT,
             C.ENCODING_PCM_24BIT,
             C.ENCODING_PCM_32BIT,
             C.ENCODING_PCM_FLOAT -> inputAudioFormat
             else -> AudioProcessor.AudioFormat.NOT_SET
         }
+        if (supported != AudioProcessor.AudioFormat.NOT_SET) {
+            BiquadEqEngine.configure(supported.sampleRate, supported.channelCount)
+        }
+        return supported
+    }
+
+    override fun onFlush() {
+        super.onFlush()
+        BiquadEqEngine.resetState()
+    }
+
+    override fun onReset() {
+        super.onReset()
+        BiquadEqEngine.resetState()
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -275,61 +287,38 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
         val remaining = limit - pos
         if (remaining <= 0) return
 
-        AudioSpectrumBus.updateFromPcm(
-            buffer = inputBuffer,
-            startPos = pos,
-            limit = limit,
-            channelCount = inputAudioFormat.channelCount,
-            encoding = inputAudioFormat.encoding,
-        )
-
         val out = replaceOutputBuffer(remaining)
-        val targetGain = AudioEqualizerManager.preampLinearGain
-        val enc = inputAudioFormat.encoding
+        val eqActive = BiquadEqEngine.isActive()
 
-        // Bit-transparent fast path when EQ is off and gain has settled to 1.0f
-        if (targetGain >= 0.999f && smoothedGain >= 0.999f) {
+        if (!eqActive) {
+            AudioSpectrumBus.updateFromPcm(
+                buffer = inputBuffer,
+                startPos = pos,
+                limit = limit,
+                channelCount = inputAudioFormat.channelCount,
+                encoding = inputAudioFormat.encoding,
+            )
             out.put(inputBuffer)
             out.flip()
             return
         }
 
-        // Smooth anti-clipping pre-amp attenuation (eliminates EQ digital clipping & crackling!)
-        when (enc) {
-            C.ENCODING_PCM_16BIT -> {
-                val isLe = inputBuffer.order() == ByteOrder.LITTLE_ENDIAN
-                var i = pos
-                while (i + 1 < limit) {
-                    smoothedGain += (targetGain - smoothedGain) * 0.004f
-                    val b0 = inputBuffer.get(i).toInt()
-                    val b1 = inputBuffer.get(i + 1).toInt()
-                    val s = if (isLe) ((b1 shl 8) or (b0 and 0xFF)).toShort() else ((b0 shl 8) or (b1 and 0xFF)).toShort()
-                    val scaled = (s * smoothedGain).toInt().coerceIn(-32768, 32767)
-                    if (isLe) {
-                        out.put((scaled and 0xFF).toByte())
-                        out.put(((scaled shr 8) and 0xFF).toByte())
-                    } else {
-                        out.put(((scaled shr 8) and 0xFF).toByte())
-                        out.put((scaled and 0xFF).toByte())
-                    }
-                    i += 2
-                }
-                inputBuffer.position(limit)
-            }
-            C.ENCODING_PCM_FLOAT -> {
-                var i = pos
-                while (i + 3 < limit) {
-                    smoothedGain += (targetGain - smoothedGain) * 0.004f
-                    val f = (inputBuffer.getFloat(i) * smoothedGain).coerceIn(-1f, 1f)
-                    out.putFloat(f)
-                    i += 4
-                }
-                inputBuffer.position(limit)
-            }
-            else -> {
-                out.put(inputBuffer)
-            }
-        }
+        BiquadEqEngine.processToOutput(
+            input = inputBuffer,
+            output = out,
+            startPos = pos,
+            limit = limit,
+            channels = inputAudioFormat.channelCount,
+            encoding = inputAudioFormat.encoding,
+            extraGain = AudioEqualizerManager.preampLinearGain,
+        )
         out.flip()
+        AudioSpectrumBus.updateFromPcm(
+            buffer = out,
+            startPos = 0,
+            limit = out.limit(),
+            channelCount = inputAudioFormat.channelCount,
+            encoding = inputAudioFormat.encoding,
+        )
     }
 }

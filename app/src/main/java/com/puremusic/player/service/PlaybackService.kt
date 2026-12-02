@@ -27,6 +27,16 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.puremusic.player.MainActivity
+import com.puremusic.player.data.repository.MusicRepository
+import com.puremusic.player.data.repository.PlaylistRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.media3.common.MediaMetadata
 import com.puremusic.player.ui.components.AudioArtFetcher
 import com.puremusic.player.widget.PureMusicWidgetProvider
 import java.io.IOException
@@ -38,10 +48,13 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var artworkExecutor: ExecutorService? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var isRestoringFromWidget = false
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        AudioEqualizerManager.init(this)
 
         val audioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -66,10 +79,12 @@ class PlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(SpectrumAudioProcessor()))
                     .build()
             }
-        }
+        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this, createExtractorsFactory())
         val player = ExoPlayer.Builder(this, renderersFactory)
@@ -124,30 +139,136 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val player = mediaSession?.player
-        when (intent?.action) {
+        val action = intent?.action
+        when (action) {
             PureMusicWidgetProvider.ACTION_TOGGLE -> {
                 if (player != null && player.mediaItemCount > 0) {
                     if (player.isPlaying) player.pause() else player.play()
                     pushWidgetUpdate(player)
+                } else if (player != null) {
+                    restoreAndTriggerFromWidget(player, action)
                 }
             }
             PureMusicWidgetProvider.ACTION_NEXT -> {
-                player?.seekToNextMediaItem()
+                if (player != null && player.mediaItemCount > 0) {
+                    player.seekToNextMediaItem()
+                } else if (player != null) {
+                    restoreAndTriggerFromWidget(player, action)
+                }
             }
             PureMusicWidgetProvider.ACTION_PREV -> {
-                player?.seekToPreviousMediaItem()
+                if (player != null && player.mediaItemCount > 0) {
+                    player.seekToPreviousMediaItem()
+                } else if (player != null) {
+                    restoreAndTriggerFromWidget(player, action)
+                }
             }
         }
         return super.onStartCommand(intent, flags, startId)
     }
 
+    private fun restoreAndTriggerFromWidget(player: Player, action: String) {
+        if (isRestoringFromWidget) return
+        isRestoringFromWidget = true
+        serviceScope.launch {
+            try {
+                val (finalQueue, startIdx, startPosMs) = withContext(Dispatchers.IO) {
+                    val musicRepo = MusicRepository(applicationContext)
+                    val playlistRepo = PlaylistRepository(applicationContext)
+                    val cueEnabled = runCatching { playlistRepo.cueSupportEnabledFlow.first() }.getOrDefault(true)
+                    val songs = runCatching { musicRepo.loadLocalSongs(cueEnabled) }.getOrDefault(emptyList())
+                    if (songs.isEmpty()) return@withContext Triple(emptyList(), 0, 0L)
+                    val snap = runCatching { playlistRepo.loadPlaybackSnapshot() }.getOrNull()
+                    if (snap != null) {
+                        val lookup = songs.associateBy { it.id }
+                        val restored = snap.queueIds.mapNotNull { lookup[it] }
+                        val targetSong = snap.lastSongId?.let { lookup[it] } ?: restored.firstOrNull()
+                        val queue = when {
+                            restored.isNotEmpty() -> restored
+                            targetSong != null -> listOf(targetSong)
+                            else -> songs
+                        }
+                        var idx = if (targetSong != null) queue.indexOfFirst { it.id == targetSong.id }.coerceAtLeast(0) else 0
+                        var pos = snap.lastPositionMs
+                        if (action == PureMusicWidgetProvider.ACTION_NEXT && queue.size > 1) {
+                            idx = (idx + 1) % queue.size
+                            pos = 0L
+                        } else if (action == PureMusicWidgetProvider.ACTION_PREV && queue.size > 1) {
+                            idx = (idx - 1 + queue.size) % queue.size
+                            pos = 0L
+                        }
+                        Triple(queue, idx, pos)
+                    } else {
+                        Triple(songs, 0, 0L)
+                    }
+                }
+                if (finalQueue.isNotEmpty() && player.mediaItemCount == 0) {
+                    val mediaItems = finalQueue.map { song ->
+                        val b = MediaItem.Builder()
+                            .setMediaId(song.id.toString())
+                            .setUri(song.contentUri)
+                            .setMediaMetadata(
+                                MediaMetadata.Builder()
+                                    .setTitle(song.title)
+                                    .setArtist(song.artist)
+                                    .setAlbumTitle(song.album)
+                                    .setArtworkUri(song.albumArtUri)
+                                    .build(),
+                            )
+                        if (song.clipEndMs > song.clipStartMs && song.clipEndMs > 0L) {
+                            b.setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    .setStartPositionMs(song.clipStartMs.coerceAtLeast(0L))
+                                    .setEndPositionMs(song.clipEndMs)
+                                    .build(),
+                            )
+                        } else if (song.clipStartMs > 0L) {
+                            b.setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    .setStartPositionMs(song.clipStartMs)
+                                    .build(),
+                            )
+                        }
+                        b.build()
+                    }
+                    player.setMediaItems(mediaItems, startIdx, startPosMs)
+                    player.prepare()
+                    player.play()
+                    pushWidgetUpdate(player)
+                }
+            } finally {
+                isRestoringFromWidget = false
+            }
+        }
+    }
+
     private fun pushWidgetUpdate(player: Player) {
-        val metadata = player.currentMediaItem?.mediaMetadata
+        val currentItem = player.currentMediaItem
+        val metadata = currentItem?.mediaMetadata
+        val count = player.mediaItemCount
+        val idx = player.currentMediaItemIndex
+        val prevArt = if (count > 1 && idx >= 0) {
+            player.getMediaItemAt((idx - 1 + count) % count).mediaMetadata.artworkUri
+        } else {
+            null
+        }
+        val nextArt = if (count > 1 && idx >= 0) {
+            player.getMediaItemAt((idx + 1) % count).mediaMetadata.artworkUri
+        } else {
+            null
+        }
+        val uriStr = currentItem?.localConfiguration?.uri?.toString()?.lowercase().orEmpty()
+        val isLossless = listOf(".flac", ".ape", ".wav", ".alac", ".dsd", ".dsf", ".aiff")
+            .any { uriStr.contains(it) }
         PureMusicWidgetProvider.pushState(
             context = this,
             title = metadata?.title?.toString(),
             artist = metadata?.artist?.toString(),
             isPlaying = player.isPlaying,
+            artUri = metadata?.artworkUri,
+            isLossless = isLossless,
+            prevArtUri = prevArt,
+            nextArtUri = nextArt,
         )
     }
 
@@ -163,6 +284,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         AudioSpectrumBus.resetToIdle()
         AudioEqualizerManager.release()
         artworkExecutor?.shutdownNow()
@@ -187,9 +309,14 @@ class PlaybackService : MediaSessionService() {
                     .getMethod("extractorsFactory")
                     .invoke(null) as? ExtractorsFactory
             }.getOrNull()
-            if (factory != null) return factory
+            if (factory != null) {
+                if (factory is DefaultExtractorsFactory) {
+                    factory.setConstantBitrateSeekingEnabled(true)
+                }
+                return factory
+            }
         }
-        return DefaultExtractorsFactory()
+        return DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
     }
 }
 

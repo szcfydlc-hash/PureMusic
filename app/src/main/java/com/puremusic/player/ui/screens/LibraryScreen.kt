@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
@@ -212,7 +213,7 @@ fun LibraryScreen(
     onSearchQueryChange: (String) -> Unit,
     onSelectSortOrder: (SortOrder) -> Unit,
     onRefreshLibrary: () -> Unit,
-    onPlaySongs: (List<Song>, Int, Boolean) -> Unit,
+    onPlaySongs: (List<Song>, Int, Boolean?) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -237,6 +238,7 @@ fun LibraryScreen(
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenThemeSettings: () -> Unit,
+    onOpenAiOrganizer: () -> Unit = {},
     resolveSongsByIds: (List<Long>) -> List<Song>,
     bottomContentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
@@ -457,6 +459,32 @@ fun LibraryScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+
+                        if (activeMainTab == MainTab.LIBRARY || activeMainTab == MainTab.ALBUMS) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(0.75.dp, outlineColor, RoundedCornerShape(16.dp))
+                                    .clickable { onOpenAiOrganizer() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "AI 整理",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "AI 整理",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
@@ -788,7 +816,7 @@ fun LibraryScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPlaySongs(displayedSongs, 0, true) }
+                                .clickable { if (displayedSongs.isNotEmpty()) onPlaySongs(displayedSongs, kotlin.random.Random.nextInt(displayedSongs.size), true) }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(LocalLayoutDensity.current.gridSpacingDp.dp),
@@ -1285,7 +1313,7 @@ private fun SongsTabContent(
     gridColumns: Int,
     favoriteSongIds: Set<Long>,
     playerState: PlayerUiState,
-    onPlaySongs: (List<Song>, Int, Boolean) -> Unit,
+    onPlaySongs: (List<Song>, Int, Boolean?) -> Unit,
     onToggleFavorite: (Long) -> Unit,
     onRequestAddToPlaylist: (Song) -> Unit,
     onShowSongInfo: (Song) -> Unit,
@@ -1331,7 +1359,7 @@ private fun SongsTabContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .combinedClickable(
-                                onClick = { onPlaySongs(songs, index, false) },
+                                onClick = { onPlaySongs(songs, index, null) },
                                 onLongClick = { itemMenuExpanded = true },
                             ),
                     ) {
@@ -1453,7 +1481,7 @@ private fun SongsTabContent(
                             isPlaying = playerState.isPlaying,
                             isFavorite = song.id in favoriteSongIds,
                             onClick = {
-                                if (isSelectionMode) onToggleSelectSong(song.id) else onPlaySongs(songs, index, false)
+                                if (isSelectionMode) onToggleSelectSong(song.id) else onPlaySongs(songs, index, null)
                             },
                             onAddToPlaylist = { onRequestAddToPlaylist(song) },
                             onToggleFavorite = { onToggleFavorite(song.id) },
@@ -1482,7 +1510,7 @@ private fun SongsTabContent(
                             isPlaying = playerState.isPlaying,
                             isFavorite = song.id in favoriteSongIds,
                             onClick = {
-                                if (isSelectionMode) onToggleSelectSong(song.id) else onPlaySongs(songs, index, false)
+                                if (isSelectionMode) onToggleSelectSong(song.id) else onPlaySongs(songs, index, null)
                             },
                             onAddToPlaylist = { onRequestAddToPlaylist(song) },
                             onToggleFavorite = { onToggleFavorite(song.id) },
@@ -2482,7 +2510,7 @@ private fun ListeningReportView(
     playerState: PlayerUiState,
     liquidGlassEnabled: Boolean,
     onBack: () -> Unit,
-    onPlaySongs: (List<Song>, Int, Boolean) -> Unit,
+    onPlaySongs: (List<Song>, Int, Boolean?) -> Unit,
     onSelectArtist: (Artist) -> Unit,
     bottomPadding: PaddingValues,
 ) {
@@ -2655,7 +2683,7 @@ private fun ListeningReportView(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onPlaySongs(mostPlayedSongs, idx, false) }
+                                    .clickable { onPlaySongs(mostPlayedSongs, idx, null) }
                                     .padding(vertical = 7.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -2858,7 +2886,7 @@ private fun CollectionDetailView(
     playerState: PlayerUiState,
     liquidGlassEnabled: Boolean,
     onBack: () -> Unit,
-    onPlaySongs: (List<Song>, Int, Boolean) -> Unit,
+    onPlaySongs: (List<Song>, Int, Boolean?) -> Unit,
     onToggleFavorite: (Long) -> Unit,
     onRequestAddToPlaylist: (Song) -> Unit,
     onShowSongInfo: (Song) -> Unit,
@@ -3134,7 +3162,7 @@ private fun CollectionDetailView(
                                 .clip(RoundedCornerShape(pillCorner))
                                 .background(MaterialTheme.colorScheme.surface)
                                 .border(0.75.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(pillCorner))
-                                .clickable { onPlaySongs(songs, 0, true) },
+                                .clickable { if (songs.isNotEmpty()) onPlaySongs(songs, kotlin.random.Random.nextInt(songs.size), true) },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
@@ -3161,7 +3189,7 @@ private fun CollectionDetailView(
                         isCurrent = playerState.currentSong?.id == song.id,
                         isPlaying = playerState.isPlaying,
                         isFavorite = song.id in favoriteSongIds,
-                        onClick = { onPlaySongs(songs, index, false) },
+                        onClick = { onPlaySongs(songs, index, null) },
                         onAddToPlaylist = { onRequestAddToPlaylist(song) },
                         onToggleFavorite = { onToggleFavorite(song.id) },
                         onShowSongInfo = { onShowSongInfo(song) },
