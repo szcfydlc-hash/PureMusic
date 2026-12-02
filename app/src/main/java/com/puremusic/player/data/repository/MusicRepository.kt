@@ -202,28 +202,36 @@ class MusicRepository(private val context: Context) {
         return cleaned.lowercase().replace(Regex("\\s+"), " ")
     }
 
-    fun groupByAlbums(songs: List<Song>): List<Album> = songs
-        .groupBy { normalizeAlbumKey(it.album, it.albumId) }
-        .values
-        .map { albumSongs ->
-            val representative = albumSongs.firstOrNull { it.album.isNotBlank() && it.album != "未知专辑" }
-                ?: albumSongs.first()
-            val bestName = albumSongs
-                .map { it.album.trim() }
-                .filter { it.isNotBlank() && it != "未知专辑" }
-                .groupingBy { it }
-                .eachCount()
-                .maxByOrNull { it.value }
-                ?.key ?: representative.album
-            Album(
-                id = representative.albumId,
-                name = bestName,
-                artist = representative.artist,
-                albumArtUri = representative.albumArtUri,
-                songs = albumSongs.sortedBy { it.title.lowercase() },
-            )
-        }
-        .sortedBy { it.name.lowercase() }
+    fun groupByAlbums(songs: List<Song>): List<Album> {
+        val usedIds = HashSet<Long>()
+        return songs
+            .groupBy { normalizeAlbumKey(it.album, it.albumId) }
+            .entries
+            .map { (normKey, albumSongs) ->
+                val representative = albumSongs.firstOrNull { it.album.isNotBlank() && it.album != "未知专辑" }
+                    ?: albumSongs.first()
+                val bestName = albumSongs
+                    .map { it.album.trim() }
+                    .filter { it.isNotBlank() && it != "未知专辑" }
+                    .groupingBy { it }
+                    .eachCount()
+                    .maxByOrNull { it.value }
+                    ?.key ?: representative.album
+                var uniqueId = representative.albumId
+                if (!usedIds.add(uniqueId)) {
+                    uniqueId = normKey.hashCode().toLong()
+                    while (!usedIds.add(uniqueId)) uniqueId++
+                }
+                Album(
+                    id = uniqueId,
+                    name = bestName,
+                    artist = representative.artist,
+                    albumArtUri = representative.albumArtUri,
+                    songs = albumSongs.sortedBy { it.title.lowercase() },
+                )
+            }
+            .sortedBy { it.name.lowercase() }
+    }
 
     fun groupByArtists(songs: List<Song>): List<Artist> = songs
         .groupBy { normalizeArtistKey(it.artist) }

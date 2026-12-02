@@ -956,6 +956,7 @@ private fun PureMusicApp(
                 isGeneratingPlaylist = isAiPlaylistGenerating,
                 statusMessage = aiStatusMessage,
                 onDismiss = { showAiOrganizer = false },
+                onQuickScanFree = viewModel::scanLibraryFreeQuick,
                 onScanMetadata = viewModel::scanLibraryWithAi,
                 onToggleSuggestion = viewModel::toggleAiSuggestion,
                 onApplySuggestions = viewModel::applySelectedAiSuggestions,

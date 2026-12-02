@@ -8,6 +8,9 @@ import com.puremusic.player.data.model.LyricLine
 import com.puremusic.player.data.model.Song
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import com.puremusic.player.data.model.TranslationSettings
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -607,6 +610,104 @@ class OnlineMetadataRepository(private val context: Context) {
         }
     }
 
+    private fun mapEnglishGenreToChinese(raw: String): String {
+        val g = raw.lowercase()
+        return when {
+            "r&b" in g || "soul" in g -> "R&B"
+            "hip-hop" in g || "rap" in g -> "说唱"
+            "rock" in g || "metal" in g || "punk" in g || "alternative" in g -> "摇滚"
+            "jazz" in g || "blues" in g -> "爵士"
+            "classical" in g || "orchestra" in g -> "古典"
+            "electronic" in g || "dance" in g || "house" in g || "edm" in g || "techno" in g -> "电子"
+            "folk" in g || "country" in g || "singer/songwriter" in g || "acoustic" in g -> "民谣"
+            "soundtrack" in g || "anime" in g || "ost" in g -> "OST"
+            "instrumental" in g || "new age" in g -> "纯音乐"
+            "pop" in g || "mandopop" in g || "cantopop" in g || "k-pop" in g || "j-pop" in g -> "流行"
+            else -> if (raw.isNotBlank()) "流行" else ""
+        }
+    }
+
+    suspend fun quickOrganizeLibraryFree(
+        songs: List<Song>,
+    ): Result<List<AiMetadataSuggestion>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val candidates = songs.filter {
+                it.genre.isBlank() || it.album == "未知专辑" || it.artist == "未知歌手"
+            }.ifEmpty { songs }
+            if (candidates.isEmpty()) return@runCatching emptyList()
+
+            val albumKnownGenre = songs
+                .filter { it.genre.isNotBlank() && it.album.isNotBlank() && it.album != "未知专辑" }
+                .groupBy { it.album.trim().lowercase() }
+                .mapValues { (_, list) ->
+                    list.groupingBy { it.genre.trim() }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
+                }
+
+            val results = mutableListOf<AiMetadataSuggestion>()
+            val needOnline = mutableListOf<Song>()
+
+            for (s in candidates) {
+                val inherited = if (s.genre.isBlank()) albumKnownGenre[s.album.trim().lowercase()].orEmpty() else ""
+                if (inherited.isNotBlank()) {
+                    results.add(
+                        AiMetadataSuggestion(
+                            songId = s.id,
+                            originalTitle = s.title,
+                            originalArtist = s.artist,
+                            originalAlbum = s.album,
+                            originalGenre = s.genre,
+                            suggestedArtist = s.artist,
+                            suggestedAlbum = s.album,
+                            suggestedGenre = inherited,
+                            selected = true,
+                        ),
+                    )
+                } else if (needOnline.size < 36) {
+                    needOnline.add(s)
+                }
+            }
+
+            // Concurrent free iTunes Search lookup (no API key required!)
+            val onlineResults = coroutineScope {
+                needOnline.chunked(6).flatMap { batch ->
+                    batch.map { s ->
+                        async(Dispatchers.IO) {
+                            runCatching {
+                                val q = if (s.artist != "未知歌手") "${s.title} ${s.artist}" else s.title
+                                val encoded = URLEncoder.encode(q, "UTF-8")
+                                val url = "https://itunes.apple.com/search?term=$encoded&entity=song&limit=1"
+                                val json = httpGetText(url)
+                                val first = JSONObject(json).optJSONArray("results")?.optJSONObject(0)
+                                    ?: return@runCatching null
+                                val rawGenre = first.optString("primaryGenreName").trim()
+                                val cnGenre = mapEnglishGenreToChinese(rawGenre).ifBlank { s.genre }
+                                val colName = first.optString("collectionName").trim().ifBlank { s.album }
+                                val artName = first.optString("artistName").trim().ifBlank { s.artist }
+                                val finalAlbum = if (s.album == "未知专辑" || s.album.isBlank()) colName else s.album
+                                val finalArtist = if (s.artist == "未知歌手" || s.artist.isBlank()) artName else s.artist
+                                if (cnGenre != s.genre || finalAlbum != s.album || finalArtist != s.artist) {
+                                    AiMetadataSuggestion(
+                                        songId = s.id,
+                                        originalTitle = s.title,
+                                        originalArtist = s.artist,
+                                        originalAlbum = s.album,
+                                        originalGenre = s.genre,
+                                        suggestedArtist = finalArtist,
+                                        suggestedAlbum = finalAlbum,
+                                        suggestedGenre = cnGenre,
+                                        selected = true,
+                                    )
+                                } else null
+                            }.getOrNull()
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+            }
+            results.addAll(onlineResults)
+            results
+        }
+    }
+
     suspend fun analyzeLibraryMetadataWithAi(
         songs: List<Song>,
         settings: TranslationSettings,
@@ -709,6 +810,23 @@ class OnlineMetadataRepository(private val context: Context) {
         runCatching {
             val cleanPrompt = prompt.trim()
             if (cleanPrompt.isBlank()) error("请输入你想创建的歌单描述")
+            if (settings.customApiKey.isBlank()) {
+                val p = cleanPrompt.lowercase()
+                val matched = songs.filter { s ->
+                    val hay = "${s.title} ${s.artist} ${s.album} ${s.genre} ${s.filePath}".lowercase()
+                    when {
+                        "r&b" in p || "soul" in p -> "r&b" in hay || "soul" in hay
+                        "摇滚" in p || "rock" in p -> "摇滚" in hay || "rock" in hay
+                        "爵士" in p || "jazz" in p -> "爵士" in hay || "jazz" in hay
+                        "民谣" in p || "雨" in p -> "民谣" in hay || "folk" in hay
+                        "纯音乐" in p || "专注" in p || "古典" in p -> "纯音乐" in hay || "古典" in hay || "instrumental" in hay
+                        "无损" in p || "hi-res" in p -> s.filePath.lowercase().let { ".flac" in it || ".ape" in it || ".wav" in it }
+                        else -> p.split(" ", "、", "的").any { kw -> kw.length >= 2 && kw in hay }
+                    }
+                }.ifEmpty { songs.shuffled().take(20) }.take(25)
+                val shortTitle = cleanPrompt.replace(Regex("挑\s*\d+\s*首"), "").trim().take(12).ifBlank { "智能精选" }
+                return@runCatching AiPlaylistResult(name = shortTitle, songIds = matched.map { it.id })
+            }
             val pool = songs.take(120)
             if (pool.isEmpty()) error("当前曲库暂无歌曲")
             val validIds = pool.map { it.id }.toSet()

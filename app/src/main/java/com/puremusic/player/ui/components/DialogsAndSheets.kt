@@ -2192,6 +2192,7 @@ fun AiLibraryOrganizerSheet(
     isGeneratingPlaylist: Boolean,
     statusMessage: String?,
     onDismiss: () -> Unit,
+    onQuickScanFree: () -> Unit,
     onScanMetadata: () -> Unit,
     onToggleSuggestion: (Long) -> Unit,
     onApplySuggestions: () -> Unit,
@@ -2199,11 +2200,11 @@ fun AiLibraryOrganizerSheet(
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val sheetBg = if (isDark) Color(0xFF141312) else Color(0xFFF6F2EA)
-    val cardBg = if (isDark) Color(0xFF1E1C1A) else Color(0xFFFAF8F3).copy(alpha = 0.88f)
+    val cardBg = if (isDark) Color(0xFF1E1C1A) else Color(0xFFFAF8F3).copy(alpha = 0.90f)
     val borderBrush = if (isDark) {
         Brush.linearGradient(listOf(Color(0xFFD8B46A).copy(alpha = 0.45f), Color(0xFFC84B31).copy(alpha = 0.35f)))
     } else {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.9f), Color(0xFFE0D9CC)))
+        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.95f), Color(0xFFE0D9CC)))
     }
     val primaryInk = if (isDark) Color(0xFFF3EFE8) else Color(0xFF1C1917)
     val mutedInk = if (isDark) Color(0xFFA8A095) else Color(0xFF6B635B)
@@ -2211,25 +2212,17 @@ fun AiLibraryOrganizerSheet(
     val cinnabarAccent = Color(0xFFC84B31)
     val cardShape = RoundedCornerShape(16.dp)
 
+    var selectedTab by remember { mutableStateOf(0) } // 0 = 整理与归类, 1 = 智能建歌单
     var promptText by remember { mutableStateOf("") }
     val selectedCount = suggestions.count { it.selected }
     val songsById = remember(allSongs) { allSongs.associateBy { it.id } }
 
-    // Real-time library health & genre distribution stats
     val totalSongs = allSongs.size
     val uncategorizedCount = remember(allSongs) { allSongs.count { it.genre.isBlank() } }
     val unknownAlbumCount = remember(allSongs) { allSongs.count { it.album.isBlank() || it.album == "未知专辑" } }
     val topGenres = remember(allSongs) {
-        allSongs
-            .asSequence()
-            .map { it.genre.trim() }
-            .filter { it.isNotEmpty() }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
-            .take(4)
-            .toList()
+        allSongs.asSequence().map { it.genre.trim() }.filter { it.isNotEmpty() }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(4).toList()
     }
     val paletteColors = if (isDark) {
         listOf(Color(0xFFF0C975), Color(0xFFE68443), Color(0xFFD94F35), Color(0xFF7B9AB8))
@@ -2271,188 +2264,372 @@ fun AiLibraryOrganizerSheet(
                     .padding(bottom = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Header
+                // Header + Segmented 2-Tab Switcher
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "AI 曲库管家",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryInk,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (isDark) goldAccent else cinnabarAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = "非破坏性 · 可撤回",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mutedInk,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isDark) Color(0xFF24211E) else Color(0xFFEAE4D9))
+                        .padding(3.dp),
+                ) {
+                    listOf("整理与归类", "智能建歌单").forEachIndexed { idx, label ->
+                        val active = selectedTab == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(
+                                    if (active) {
+                                        if (isDark) Color(0xFFC84B31) else Color(0xFFB33922)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .clickable { selectedTab = idx }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "AI 曲库管家",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryInk,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = if (isDark) goldAccent else cinnabarAccent,
-                                modifier = Modifier.size(18.dp),
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) Color.White else primaryInk.copy(alpha = 0.78f),
                             )
                         }
-                        Text(
-                            text = if (isDark) "LOCAL LIBRARY INTELLIGENCE · 非破坏性整理" else "非破坏性智能整理 · 随时可撤回",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = mutedInk,
-                        )
                     }
                 }
 
-                // Card 0: Library Health & Genre Distribution Meter
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(cardShape)
-                        .background(cardBg)
-                        .border(0.9.dp, borderBrush, cardShape)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = if (isDark) "曲库声学分布" else "曲库健康度仪表",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryInk,
-                    )
-                    // Multi-segment distribution bar
-                    Row(
+                if (selectedTab == 0) {
+                    // Compact Health Bar
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (isDark) Color(0xFF2B2825) else Color(0xFFE5DFD5)),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            .clip(cardShape)
+                            .background(cardBg)
+                            .border(0.9.dp, borderBrush, cardShape)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        if (topGenres.isNotEmpty()) {
-                            topGenres.forEachIndexed { i, entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (isDark) Color(0xFF2B2825) else Color(0xFFE5DFD5)),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (topGenres.isNotEmpty()) {
+                                topGenres.forEachIndexed { i, entry ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(entry.value.toFloat().coerceAtLeast(1f))
+                                            .fillMaxHeight()
+                                            .background(paletteColors[i % paletteColors.size]),
+                                    )
+                                }
+                                if (uncategorizedCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(uncategorizedCount.toFloat())
+                                            .fillMaxHeight()
+                                            .background(if (isDark) Color(0xFF3A3530) else Color(0xFFD2CBC0)),
+                                    )
+                                }
+                            } else {
                                 Box(
                                     modifier = Modifier
-                                        .weight(entry.value.toFloat().coerceAtLeast(1f))
-                                        .fillMaxHeight()
-                                        .background(paletteColors[i % paletteColors.size]),
-                                )
-                            }
-                            if (uncategorizedCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(uncategorizedCount.toFloat())
+                                        .weight(1f)
                                         .fillMaxHeight()
                                         .background(if (isDark) Color(0xFF3A3530) else Color(0xFFD2CBC0)),
                                 )
                             }
-                        } else {
-                            val categorized = (totalSongs - uncategorizedCount).coerceAtLeast(0)
-                            if (categorized > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(categorized.toFloat())
-                                        .fillMaxHeight()
-                                        .background(paletteColors[0]),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(uncategorizedCount.coerceAtLeast(1).toFloat())
-                                    .fillMaxHeight()
-                                    .background(if (isDark) Color(0xFF3A3530) else Color(0xFFD2CBC0)),
-                            )
                         }
+                        Text(
+                            text = "$totalSongs 首曲目 · 待归类流派 $uncategorizedCount 首 · 未知专辑 $unknownAlbumCount 首",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = mutedInk,
+                        )
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val kpiBg = if (isDark) Color(0xFF2A2724) else Color(0xFFEDE7DC)
-                        listOf(
-                            "$totalSongs 首曲目",
-                            "待归类流派 $uncategorizedCount 首",
-                            "未知专辑 $unknownAlbumCount 首",
-                        ).forEach { label ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(kpiBg)
-                                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDark) goldAccent else primaryInk.copy(alpha = 0.85f),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Card 1: AI One-Sentence Playlist Generator
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(cardShape)
-                        .background(cardBg)
-                        .border(0.9.dp, borderBrush, cardShape)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "AI 一句话建歌单",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryInk,
-                    )
-                    androidx.compose.material3.OutlinedTextField(
-                        value = promptText,
-                        onValueChange = { promptText = it },
-                        placeholder = {
-                            Text(
-                                "例如：挑 20 首适合深夜开车听的 R&B",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = mutedInk,
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf("深夜开车 R&B", "雨天民谣", "专注纯音乐", "晨跑节奏").forEach { chip ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isDark) Color(0xFF282522) else Color(0xFFF1ECE3))
-                                    .border(
-                                        0.6.dp,
-                                        if (isDark) goldAccent.copy(alpha = 0.25f) else Color(0xFFD6CEC0),
-                                        RoundedCornerShape(12.dp),
-                                    )
-                                    .clickable { promptText = "挑 20 首适合${chip}的歌" }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = chip,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = primaryInk.copy(alpha = 0.85f),
-                                )
-                            }
-                        }
-                    }
+                    // Dual Action Row: Free Quick Organize vs AI Deep Organize
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        if (isDark) listOf(Color(0xFFC84B31), Color(0xFFD89A4E))
+                                        else listOf(Color(0xFFC84B31), Color(0xFFE86A3B)),
+                                    ),
+                                )
+                                .clickable(enabled = !isAnalyzing) { onQuickScanFree() }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (isAnalyzing) "整理中..." else "免 Key 极速整理",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cardBg)
+                                .border(0.9.dp, borderBrush, RoundedCornerShape(16.dp))
+                                .clickable(enabled = !isAnalyzing) { onScanMetadata() }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (isAnalyzing) "分析中..." else "✦ AI 深度补全",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryInk,
+                            )
+                        }
+                    }
+
+                    if (!statusMessage.isNullOrBlank()) {
+                        Text(
+                            text = statusMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isDark) goldAccent else cinnabarAccent,
+                        )
+                    }
+
+                    // Generous Diff Preview List
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(cardBg)
+                            .border(0.9.dp, borderBrush, cardShape)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (suggestions.isEmpty()) {
+                            Text(
+                                text = "点击上方「免 Key 极速整理」可免费批量匹配流派与专辑；已在设置里配置 DeepSeek 等接口也可点「AI 深度补全」。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = mutedInk,
+                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp),
+                            )
+                        } else {
+                            androidx.compose.foundation.lazy.LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 310.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                itemsIndexed(suggestions, key = { _, item -> item.songId }) { _, item ->
+                                    val songObj = songsById[item.songId]
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isDark) Color(0xFF262320) else Color(0xFFF4EFE6))
+                                            .clickable { onToggleSuggestion(item.songId) }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        AsyncImage(
+                                            model = songObj?.albumArtUri,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isDark) Color(0xFF332F2B) else Color(0xFFE0D9CC)),
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Text(
+                                                text = "${item.originalTitle} · ${item.suggestedArtist}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = primaryInk,
+                                                maxLines = 1,
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Text(
+                                                    text = item.originalGenre.ifBlank { item.originalAlbum },
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        textDecoration = TextDecoration.LineThrough,
+                                                    ),
+                                                    color = mutedInk,
+                                                    maxLines = 1,
+                                                )
+                                                Text(
+                                                    text = "→",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = mutedInk,
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(
+                                                            if (isDark) Color(0xFF3A2B22) else Color(0xFFF5D8D2),
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                                ) {
+                                                    Text(
+                                                        text = "${item.suggestedAlbum} · ${item.suggestedGenre}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isDark) goldAccent else Color(0xFF8C2A1E),
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        androidx.compose.material3.Checkbox(
+                                            checked = item.selected,
+                                            onCheckedChange = { onToggleSuggestion(item.songId) },
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        if (selectedCount > 0) {
+                                            Brush.horizontalGradient(
+                                                if (isDark) listOf(Color(0xFFC84B31), Color(0xFFD96B3A))
+                                                else listOf(Color(0xFF6B2418), Color(0xFFA93226)),
+                                            )
+                                        } else {
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    if (isDark) Color(0xFF2B2825) else Color(0xFFE5DFD5),
+                                                    if (isDark) Color(0xFF2B2825) else Color(0xFFE5DFD5),
+                                                ),
+                                            )
+                                        },
+                                    )
+                                    .clickable(enabled = selectedCount > 0) { onApplySuggestions() }
+                                    .padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "一键应用已选整理 ($selectedCount 首)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selectedCount > 0) Color.White else mutedInk,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Tab 1: Smart Playlist Generator
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(cardBg)
+                            .border(0.9.dp, borderBrush, cardShape)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "描述场景或曲风，自动从本地曲库建歌单",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = mutedInk,
+                        )
+                        androidx.compose.material3.OutlinedTextField(
+                            value = promptText,
+                            onValueChange = { promptText = it },
+                            placeholder = {
+                                Text(
+                                    "例如：挑 20 首适合深夜开车听的 R&B",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = mutedInk,
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("深夜开车 R&B", "雨天民谣", "专注纯音乐", "晨跑节奏", "Hi-Res 无损精选", "爵士慵懒").forEach { chip ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isDark) Color(0xFF282522) else Color(0xFFF1ECE3))
+                                        .border(
+                                            0.6.dp,
+                                            if (isDark) goldAccent.copy(alpha = 0.25f) else Color(0xFFD6CEC0),
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                        .clickable { promptText = "挑 20 首适合${chip}的歌" }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = chip,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = primaryInk.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
+                        }
+                        if (!statusMessage.isNullOrBlank()) {
+                            Text(
+                                text = statusMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isDark) goldAccent else cinnabarAccent,
+                            )
+                        }
                         val canGen = promptText.isNotBlank() && !isGeneratingPlaylist
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(
                                     if (canGen) {
                                         Brush.horizontalGradient(
@@ -2469,181 +2646,14 @@ fun AiLibraryOrganizerSheet(
                                     },
                                 )
                                 .clickable(enabled = canGen) { onGeneratePlaylist(promptText) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = if (isGeneratingPlaylist) "生成中..." else "生成歌单 ✦",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (canGen) Color.White else mutedInk,
-                            )
-                        }
-                    }
-                }
-
-                // Card 2: Smart Scan & Diff Preview
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(cardShape)
-                        .background(cardBg)
-                        .border(0.9.dp, borderBrush, cardShape)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "智能扫描与 Diff 预览",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryInk,
-                        )
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isDark) Color(0xFF2B2724) else Color(0xFFF0EAE0))
-                                .border(0.75.dp, borderBrush, RoundedCornerShape(14.dp))
-                                .clickable(enabled = !isAnalyzing) { onScanMetadata() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = if (isDark) goldAccent else cinnabarAccent,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = if (isAnalyzing) "分析中..." else "扫描待整理曲目",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = primaryInk,
-                            )
-                        }
-                    }
-
-                    if (!statusMessage.isNullOrBlank()) {
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isDark) goldAccent else cinnabarAccent,
-                        )
-                    }
-
-                    if (suggestions.isNotEmpty()) {
-                        androidx.compose.foundation.lazy.LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 210.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            itemsIndexed(suggestions, key = { _, item -> item.songId }) { _, item ->
-                                val songObj = songsById[item.songId]
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isDark) Color(0xFF262320) else Color(0xFFF4EFE6))
-                                        .clickable { onToggleSuggestion(item.songId) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    AsyncImage(
-                                        model = songObj?.albumArtUri,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isDark) Color(0xFF332F2B) else Color(0xFFE0D9CC)),
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
-                                        Text(
-                                            text = "${item.originalTitle} · ${item.suggestedArtist}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = primaryInk,
-                                            maxLines = 1,
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Text(
-                                                text = item.originalGenre.ifBlank { item.originalAlbum },
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    textDecoration = TextDecoration.LineThrough,
-                                                ),
-                                                color = mutedInk,
-                                                maxLines = 1,
-                                            )
-                                            Text(
-                                                text = "→",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = mutedInk,
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(
-                                                        if (isDark) Color(0xFF3A2B22) else Color(0xFFF5D8D2),
-                                                    )
-                                                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                            ) {
-                                                Text(
-                                                    text = "${item.suggestedAlbum} · ${item.suggestedGenre}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (isDark) goldAccent else Color(0xFF8C2A1E),
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    androidx.compose.material3.Checkbox(
-                                        checked = item.selected,
-                                        onCheckedChange = { onToggleSuggestion(item.songId) },
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(
-                                    if (selectedCount > 0) {
-                                        Brush.horizontalGradient(
-                                            if (isDark) listOf(Color(0xFFC84B31), Color(0xFFD96B3A))
-                                            else listOf(Color(0xFF6B2418), Color(0xFFA93226)),
-                                        )
-                                    } else {
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                if (isDark) Color(0xFF2B2825) else Color(0xFFE5DFD5),
-                                                if (isDark) Color(0xFF2B2825) else Color(0xFFE5DFD5),
-                                            ),
-                                        )
-                                    },
-                                )
-                                .clickable(enabled = selectedCount > 0) { onApplySuggestions() }
                                 .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "一键应用已选整理 ($selectedCount 首)",
+                                text = if (isGeneratingPlaylist) "生成中..." else "立即生成专属歌单 ✦",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (selectedCount > 0) Color.White else mutedInk,
+                                color = if (canGen) Color.White else mutedInk,
                             )
                         }
                     }

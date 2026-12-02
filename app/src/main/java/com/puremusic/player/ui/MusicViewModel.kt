@@ -1326,6 +1326,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun scanLibraryFreeQuick() {
+        if (_isAiAnalyzing.value) return
+        val songsSnapshot = allSongs.value
+        viewModelScope.launch {
+            _isAiAnalyzing.value = true
+            _aiStatusMessage.value = "正在免 Key 极速匹配曲库流派与专辑..."
+            val res = onlineMetadataRepository.quickOrganizeLibraryFree(songsSnapshot)
+            res.onSuccess { list ->
+                _aiSuggestions.value = list
+                _aiStatusMessage.value = if (list.isEmpty()) {
+                    "未发现可快速匹配的缺失曲目，可试试 AI 深度补全"
+                } else {
+                    "免 Key 识别完成：找到 ${list.size} 首可优化曲目"
+                }
+            }.onFailure { err ->
+                _aiStatusMessage.value = err.message ?: "匹配失败，请检查网络连接"
+            }
+            _isAiAnalyzing.value = false
+        }
+    }
+
     fun scanLibraryWithAi() {
         if (_isAiAnalyzing.value) return
         val songsSnapshot = allSongs.value

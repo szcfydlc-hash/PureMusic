@@ -1203,10 +1203,49 @@ fun SettingsScreen(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "留空 API Key 时默认使用公开免费的 MyMemory 翻译接口；填入 Key 后将使用 OpenAI 兼容接口。",
+                                text = "点选下方常用平台可自动填充接口与模型，填入 API Key 即可同时用于歌词翻译与 AI 曲库管家：",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf(
+                                    Triple("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+                                    Triple("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+                                    Triple("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"),
+                                    Triple("Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-8k"),
+                                    Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
+                                ).forEach { (label, url, mdl) ->
+                                    val active = baseUrlDraft.trim() == url
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (active) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceVariant,
+                                            )
+                                            .border(
+                                                0.6.dp,
+                                                if (active) MaterialTheme.colorScheme.primary else outlineColor,
+                                                RoundedCornerShape(12.dp),
+                                            )
+                                            .clickable {
+                                                baseUrlDraft = url
+                                                modelDraft = mdl
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
                             OutlinedTextField(
                                 value = baseUrlDraft,
                                 onValueChange = { baseUrlDraft = it },

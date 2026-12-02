@@ -1686,7 +1686,7 @@ private fun AlbumsTabContent(
             horizontalArrangement = Arrangement.spacedBy(LocalLayoutDensity.current.gridSpacingDp.dp),
             verticalArrangement = Arrangement.spacedBy((LocalLayoutDensity.current.gridSpacingDp + 6).dp),
         ) {
-            items(albums, key = { it.id }) { album ->
+            itemsIndexed(albums, key = { idx, album -> "${album.id}_$idx" }) { _, album ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
