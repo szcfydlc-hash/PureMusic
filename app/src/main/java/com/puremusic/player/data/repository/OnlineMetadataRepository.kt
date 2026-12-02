@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import com.puremusic.player.data.model.LyricLine
+import com.puremusic.player.data.model.Song
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import com.puremusic.player.data.model.TranslationSettings
