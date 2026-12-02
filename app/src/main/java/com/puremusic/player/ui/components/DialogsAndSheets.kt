@@ -2540,7 +2540,7 @@ fun AiLibraryOrganizerSheet(
                                 .heightIn(max = 210.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(suggestions, key = { it.songId }) { item ->
+                            itemsIndexed(suggestions, key = { _, item -> item.songId }) { _, item ->
                                 val songObj = songsById[item.songId]
                                 Row(
                                     modifier = Modifier

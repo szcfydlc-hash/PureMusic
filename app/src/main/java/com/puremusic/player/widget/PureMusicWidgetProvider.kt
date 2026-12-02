@@ -72,13 +72,13 @@ class PureMusicWidgetProvider : AppWidgetProvider() {
         const val ACTION_NEXT = "com.puremusic.player.WIDGET_NEXT"
         const val ACTION_PREV = "com.puremusic.player.WIDGET_PREV"
 
-        @Volatile private var cachedTitle: String? = null
-        @Volatile private var cachedArtist: String? = null
-        @Volatile private var cachedIsPlaying: Boolean = false
-        @Volatile private var cachedArtUri: Uri? = null
+        @Volatile internal var cachedTitle: String? = null
+        @Volatile internal var cachedArtist: String? = null
+        @Volatile internal var cachedIsPlaying: Boolean = false
+        @Volatile internal var cachedArtUri: Uri? = null
         @Volatile private var cachedPrevArtUri: Uri? = null
         @Volatile private var cachedNextArtUri: Uri? = null
-        @Volatile private var cachedIsLossless: Boolean = false
+        @Volatile internal var cachedIsLossless: Boolean = false
         @Volatile private var lastFingerprint: String = ""
 
         private val renderExecutor = Executors.newSingleThreadScheduledExecutor()
