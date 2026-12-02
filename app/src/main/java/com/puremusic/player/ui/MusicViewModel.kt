@@ -555,6 +555,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var lastTickerPosMs: Long = 0L
     private var activeQueueSongs: List<Song> = emptyList()
     private var hasRestoredPlayback = false
+    private var desiredShuffleEnabled = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -729,21 +730,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun playSongs(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean? = null) {
         if (songs.isEmpty()) return
         val controller = mediaController ?: return
-        val effectiveShuffle = shuffle ?: controller.shuffleModeEnabled
-        val safeIndex = if (shuffle == true && startIndex == 0 && songs.size > 1) {
-            kotlin.random.Random.nextInt(songs.size)
+        val effectiveShuffle = shuffle ?: desiredShuffleEnabled
+        desiredShuffleEnabled = effectiveShuffle
+        val orderedSongs = if (effectiveShuffle && songs.size > 1) {
+            if (shuffle == true && startIndex == 0) {
+                songs.shuffled()
+            } else {
+                val chosen = songs[startIndex.coerceIn(0, songs.lastIndex)]
+                val rest = songs.filterIndexed { i, _ -> i != startIndex.coerceIn(0, songs.lastIndex) }.shuffled()
+                listOf(chosen) + rest
+            }
         } else {
-            startIndex.coerceIn(0, songs.lastIndex)
+            songs
         }
+        val safeIndex = if (effectiveShuffle) 0 else startIndex.coerceIn(0, orderedSongs.lastIndex)
 
         if (_singleRepeatRemaining.value > 0) {
             _singleRepeatRemaining.value = 0
         }
 
-        activeQueueSongs = songs
-        val mediaItems = songs.map { it.toMediaItem() }
+        activeQueueSongs = orderedSongs
+        val mediaItems = orderedSongs.map { it.toMediaItem() }
 
-        controller.shuffleModeEnabled = effectiveShuffle
+        controller.shuffleModeEnabled = false
         if (effectiveShuffle && controller.repeatMode != Player.REPEAT_MODE_ALL) {
             controller.repeatMode = Player.REPEAT_MODE_ALL
         }
@@ -788,8 +797,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleShuffle() {
         val controller = mediaController ?: return
-        val nextShuffle = !controller.shuffleModeEnabled
-        controller.shuffleModeEnabled = nextShuffle
+        val nextShuffle = !desiredShuffleEnabled
+        desiredShuffleEnabled = nextShuffle
+
         if (nextShuffle) {
             if (_singleRepeatRemaining.value > 0) {
                 _singleRepeatRemaining.value = 0
@@ -797,7 +807,33 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (controller.repeatMode != Player.REPEAT_MODE_ALL) {
                 controller.repeatMode = Player.REPEAT_MODE_ALL
             }
+            // In-place shuffle around the currently playing item so playback never stutters
+            val curIdx = controller.currentMediaItemIndex
+            val total = controller.mediaItemCount
+            if (total > 1 && curIdx in 0 until total) {
+                val songLookup = allSongs.value.associateBy { it.id }
+                val currentQueue = (0 until total).mapNotNull { i ->
+                    val id = controller.getMediaItemAt(i).mediaId.toLongOrNull()
+                    (id?.let { songLookup[it] }) ?: activeQueueSongs.getOrNull(i)
+                }
+                if (currentQueue.size == total) {
+                    val currentSong = currentQueue[curIdx]
+                    val shuffledOthers = currentQueue.filterIndexed { i, _ -> i != curIdx }.shuffled()
+                    activeQueueSongs = listOf(currentSong) + shuffledOthers
+                    if (curIdx < total - 1) {
+                        controller.removeMediaItems(curIdx + 1, total)
+                    }
+                    if (curIdx > 0) {
+                        controller.removeMediaItems(0, curIdx)
+                    }
+                    controller.addMediaItems(shuffledOthers.map { it.toMediaItem() })
+                }
+            }
+            Toast.makeText(getApplication(), "已开启随机播放", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(getApplication(), "已切回顺序播放", Toast.LENGTH_SHORT).show()
         }
+        controller.shuffleModeEnabled = false
         syncPlayerSnapshot()
     }
 
@@ -1470,7 +1506,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             isPlaying = controller.isPlaying,
             positionMs = controller.currentPosition.coerceAtLeast(0L),
             durationMs = duration,
-            shuffleEnabled = controller.shuffleModeEnabled,
+            shuffleEnabled = desiredShuffleEnabled,
             repeatMode = repeat,
         )
         val isLosslessTrack = currentSong?.filePath?.substringAfterLast('.', "")
