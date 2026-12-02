@@ -824,7 +824,7 @@ class OnlineMetadataRepository(private val context: Context) {
                         else -> p.split(" ", "、", "的").any { kw -> kw.length >= 2 && kw in hay }
                     }
                 }.ifEmpty { songs.shuffled().take(20) }.take(25)
-                val shortTitle = cleanPrompt.replace(Regex("挑\s*\d+\s*首"), "").trim().take(12).ifBlank { "智能精选" }
+                val shortTitle = cleanPrompt.replace(Regex("""挑\s*\d+\s*首"""), "").trim().take(12).ifBlank { "智能精选" }
                 return@runCatching AiPlaylistResult(name = shortTitle, songIds = matched.map { it.id })
             }
             val pool = songs.take(120)
