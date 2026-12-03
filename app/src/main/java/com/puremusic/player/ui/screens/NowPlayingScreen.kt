@@ -1581,21 +1581,24 @@ private fun InteractivePosterWallHeader(
                 )
             }
 
-            val targetDiscSize = if (showPosterWall) discSize else min(boxMaxWidth * 0.72f, boxMaxHeight * 0.70f)
+            val targetDiscSize = if (showPosterWall) discSize else min(boxMaxWidth * 0.68f, boxMaxHeight * 0.66f)
             val animatedDiscSize by animateDpAsState(
                 targetValue = targetDiscSize,
                 animationSpec = tween(320),
                 label = "vinylDiscSize",
             )
-            val targetDiscY = if (showPosterWall) {
-                gridHeight - animatedDiscSize * 0.58f
+            // Fixed wrapper box size = animatedDiscSize * 1.46f so toggling spectrum NEVER shifts vinyl position!
+            val assemblySize = animatedDiscSize * 1.46f
+            val targetDiscCenterY = if (showPosterWall) {
+                // Keep bottom of disc + radial aura safely above song title
+                (gridHeight - animatedDiscSize * 0.12f).coerceAtMost(boxMaxHeight - animatedDiscSize * 0.56f)
             } else {
-                ((boxMaxHeight - animatedDiscSize) / 2f + 16.dp).coerceAtLeast(38.dp)
+                boxMaxHeight * 0.52f
             }
-            val animatedDiscY by animateDpAsState(
-                targetValue = targetDiscY,
+            val animatedDiscCenterY by animateDpAsState(
+                targetValue = targetDiscCenterY,
                 animationSpec = tween(340),
-                label = "vinylDiscY",
+                label = "vinylDiscCenterY",
             )
             val liveBeatEnergy by AudioSpectrumBus.beatEnergy.collectAsState()
             val beatPulseScale by animateFloatAsState(
@@ -1607,7 +1610,7 @@ private fun InteractivePosterWallHeader(
             // Gallery spotlight ambient field when poster wall is hidden
             if (!showPosterWall) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val spotCenter = Offset(size.width / 2f, animatedDiscY.toPx() + animatedDiscSize.toPx() / 2f)
+                    val spotCenter = Offset(size.width / 2f, animatedDiscCenterY.toPx())
                     val spotR = size.minDimension * (0.64f + liveBeatEnergy.coerceIn(0f, 1f) * 0.10f)
                     val spotColor = if (vinylHaloColor != Color.Transparent) vinylHaloColor else accentColor
                     drawCircle(
@@ -1624,11 +1627,12 @@ private fun InteractivePosterWallHeader(
                 }
             }
 
-            // Giant golden-ratio 180g LP + 4-style True-FFT Radial Vinyl Spectrum
+            // Giant golden-ratio 180g LP + 4-style True-FFT Radial Vinyl Spectrum (center-anchored, never overlaps title!)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = animatedDiscY),
+                    .size(assemblySize)
+                    .offset(y = animatedDiscCenterY - assemblySize / 2f),
                 contentAlignment = Alignment.Center,
             ) {
                 if (isDarkTheme && showPosterWall) {
