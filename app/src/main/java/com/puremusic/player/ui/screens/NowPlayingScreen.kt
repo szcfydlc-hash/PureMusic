@@ -3369,33 +3369,44 @@ private fun RadialVinylSpectrumCanvas(
             center = Offset(cx, cy),
         )
 
-        // ==================== FIRST RING (比黑胶大一圈的定界细环 + 48 根跳跃微刻度) ====================
+        // ==================== FIRST RING (无刻度渐变色柔光定界环 · 封面主色 ↔ 浅墨黑 ↔ 清雅灰) ====================
+        val haloOuterR = anchorR + 4.dp.toPx()
+        val innerStop = ((anchorR - 4.dp.toPx()) / haloOuterR).coerceIn(0.1f, 0.92f)
+        val midStop = (anchorR / haloOuterR).coerceIn(innerStop + 0.02f, 0.98f)
         drawCircle(
-            color = softInk.copy(alpha = if (isDarkTheme) 0.18f else 0.14f),
-            radius = anchorR - 2.dp.toPx(),
+            brush = Brush.radialGradient(
+                0.0f to Color.Transparent,
+                innerStop to Color.Transparent,
+                midStop to poeticAccent.copy(alpha = ((if (isDarkTheme) 0.22f else 0.15f) + beat * 0.14f).coerceIn(0f, 0.45f)),
+                1.0f to Color.Transparent,
+                center = Offset(cx, cy),
+                radius = haloOuterR,
+            ),
+            radius = haloOuterR,
             center = Offset(cx, cy),
-            style = Stroke(width = 0.55.dp.toPx()),
         )
+        val ringAlpha = ((if (isDarkTheme) 0.84f else 0.76f) + beat * 0.16f).coerceIn(0f, 0.96f)
+        // 4.5dp silky ceramic/enamel sweep-gradient boundary ring (matches approved mockup 1:1)
         drawCircle(
-            color = primaryInk.copy(alpha = ((if (isDarkTheme) 0.58f else 0.48f) + beat * 0.26f).coerceIn(0f, 0.90f)),
+            brush = Brush.sweepGradient(
+                0.00f to poeticAccent.copy(alpha = ringAlpha),
+                0.30f to primaryInk.copy(alpha = if (isDarkTheme) 0.62f else 0.52f),
+                0.56f to softInk.copy(alpha = if (isDarkTheme) 0.48f else 0.38f),
+                0.80f to primaryInk.copy(alpha = if (isDarkTheme) 0.68f else 0.56f),
+                1.00f to poeticAccent.copy(alpha = ringAlpha),
+                center = Offset(cx, cy),
+            ),
             radius = anchorR,
             center = Offset(cx, cy),
-            style = Stroke(width = 0.85.dp.toPx()),
+            style = Stroke(width = 4.5.dp.toPx()),
         )
-        for (k in 0 until 48) {
-            val a = (k.toDouble() / 48.0) * (2.0 * kotlin.math.PI)
-            val e = smoothed[(k * barCount) / 48]
-            val tLen = 1.2.dp.toPx() + Math.pow(e.toDouble(), 1.35).toFloat() * 5.2.dp.toPx()
-            val ca = kotlin.math.cos(a).toFloat()
-            val sa = kotlin.math.sin(a).toFloat()
-            drawLine(
-                color = (if (e > 0.55f) poeticAccent else primaryInk).copy(alpha = (0.26f + e * 0.52f).coerceIn(0f, 0.88f)),
-                start = Offset(cx + ca * anchorR, cy + sa * anchorR),
-                end = Offset(cx + ca * (anchorR + tLen), cy + sa * (anchorR + tLen)),
-                strokeWidth = 0.65.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-        }
+        // Subtle 0.6dp glossy inner edge sheen for porcelain-like depth
+        drawCircle(
+            color = Color.White.copy(alpha = if (isDarkTheme) 0.18f else 0.42f),
+            radius = anchorR - 1.6.dp.toPx(),
+            center = Offset(cx, cy),
+            style = Stroke(width = 0.65.dp.toPx()),
+        )
 
         when (spectrumStyle) {
             SpectrumStyle.SILK_RIBBON -> {
