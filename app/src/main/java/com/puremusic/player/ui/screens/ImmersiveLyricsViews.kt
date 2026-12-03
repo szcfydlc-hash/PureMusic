@@ -3166,7 +3166,7 @@ private fun RetroCassetteImmersiveView(
     spectrumBands: FloatArray,
     vinylRotationProvider: () -> Float,
     lyricFamily: FontFamily,
-    lyricStyleItalic: Boolean,
+    lyricStyleItalic: FontStyle,
     dynamicAccent: Color,
     isDarkTheme: Boolean,
     currentStyle: ImmersionLyricStyle,
@@ -3537,7 +3537,7 @@ private fun RetroCassetteImmersiveView(
                     text = activeLine?.primaryText ?: song.title,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = lyricFamily,
-                        fontStyle = if (lyricStyleItalic) FontStyle.Italic else FontStyle.Normal,
+                        fontStyle = lyricStyleItalic,
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = if (isDarkTheme) accent else inkPrimary,
