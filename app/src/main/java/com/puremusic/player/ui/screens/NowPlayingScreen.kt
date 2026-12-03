@@ -14,6 +14,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -1472,8 +1473,10 @@ private fun InteractivePosterWallHeader(
     }
 
     BoxWithConstraints(modifier = modifier) {
-        val gridHeight = maxHeight * 0.68f
-        val discSize = min(maxWidth * 0.74f, maxHeight * 0.72f)
+        val boxMaxWidth = maxWidth
+        val boxMaxHeight = maxHeight
+        val gridHeight = boxMaxHeight * 0.68f
+        val discSize = min(boxMaxWidth * 0.74f, boxMaxHeight * 0.72f)
 
         Box(modifier = Modifier.fillMaxSize()) {
             val posterHintContext = LocalContext.current
@@ -1577,7 +1580,7 @@ private fun InteractivePosterWallHeader(
                 )
             }
 
-            val targetDiscSize = if (showPosterWall) discSize else min(maxWidth * 0.64f, maxHeight * 0.64f)
+            val targetDiscSize = if (showPosterWall) discSize else min(boxMaxWidth * 0.64f, boxMaxHeight * 0.64f)
             val animatedDiscSize by animateDpAsState(
                 targetValue = targetDiscSize,
                 animationSpec = tween(300),
@@ -1586,7 +1589,7 @@ private fun InteractivePosterWallHeader(
             val targetDiscY = if (showPosterWall) {
                 gridHeight - animatedDiscSize * 0.58f
             } else {
-                ((maxHeight - animatedDiscSize) / 2f + 14.dp).coerceAtLeast(36.dp)
+                ((boxMaxHeight - animatedDiscSize) / 2f + 14.dp).coerceAtLeast(36.dp)
             }
             val animatedDiscY by animateDpAsState(
                 targetValue = targetDiscY,
