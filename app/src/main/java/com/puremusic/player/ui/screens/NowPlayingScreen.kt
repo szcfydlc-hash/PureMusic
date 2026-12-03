@@ -3512,10 +3512,10 @@ private fun RadialVinylSpectrumCanvas(
                 val rippleSpan = (size.minDimension / 2f - discR - 6.dp.toPx()).coerceAtLeast(24.dp.toPx())
                 for (rp in waterRipples) {
                     val prog = (rp.age / rp.maxAge).coerceIn(0f, 1f)
-                    val ease = 1f - kotlin.math.pow((1f - prog).toDouble(), 2.35).toFloat()
+                    val ease = 1f - Math.pow((1f - prog).toDouble(), 2.35).toFloat()
                     val baseRingR = discR + 3.dp.toPx() + ease * rippleSpan
                     val fade = kotlin.math.sin((prog * 5.5f).coerceAtMost(1f) * (kotlin.math.PI / 2.0)).toFloat() *
-                        kotlin.math.pow((1f - prog).toDouble(), 1.55).toFloat()
+                        Math.pow((1f - prog).toDouble(), 1.55).toFloat()
 
                     val pts = Array(segs) { s ->
                         val t = s.toFloat() / segs
@@ -3587,7 +3587,7 @@ private fun RadialVinylSpectrumCanvas(
                         val t = s.toFloat() / samples
                         val ang = t * (2.0 * kotlin.math.PI)
                         val rawMask = ((kotlin.math.sin(ang).toFloat() + 0.92f) / 1.92f).coerceIn(0f, 1f)
-                        val topOpenMask = kotlin.math.pow(rawMask.toDouble(), 1.65).toFloat()
+                        val topOpenMask = Math.pow(rawMask.toDouble(), 1.65).toFloat()
                         val bIdx = (t * barCount).toInt().coerceIn(0, barCount - 1)
                         val localFft = smoothed[(bIdx - 1 + barCount) % barCount] * 0.25f + smoothed[bIdx] * 0.50f + smoothed[(bIdx + 1) % barCount] * 0.25f
                         val ridge = 0.55f + 0.45f * kotlin.math.sin(ang * (3 + layer * 2) + p * (0.18 + layer * 0.06) * (if (layer == 1) -1.0 else 1.0)).toFloat()
