@@ -81,6 +81,8 @@ class PlaylistRepository(private val context: Context) {
         val CAR_MODE_ENABLED = booleanPreferencesKey("car_mode_enabled")
         val IMMERSION_STYLE = stringPreferencesKey("immersion_style")
         val SPECTRUM_STYLE = stringPreferencesKey("spectrum_style")
+        val SHOW_POSTER_WALL = booleanPreferencesKey("show_poster_wall")
+        val SHOW_VINYL_SPECTRUM = booleanPreferencesKey("show_vinyl_spectrum")
         val KARAOKE_LYRIC_MODE = stringPreferencesKey("karaoke_lyric_mode")
         val TRANSLATION_ENGINE = stringPreferencesKey("translation_engine")
         val TRANSLATE_BASE_URL = stringPreferencesKey("translate_base_url")
@@ -256,6 +258,14 @@ class PlaylistRepository(private val context: Context) {
     val spectrumStyleFlow: Flow<SpectrumStyle> = context.pureMusicDataStore.data.map { prefs ->
         val raw = prefs[Keys.SPECTRUM_STYLE]
         SpectrumStyle.entries.firstOrNull { it.name == raw } ?: SpectrumStyle.SILK_RIBBON
+    }
+
+    val showPosterWallFlow: Flow<Boolean> = context.pureMusicDataStore.data.map { prefs ->
+        prefs[Keys.SHOW_POSTER_WALL] ?: true
+    }
+
+    val showVinylSpectrumFlow: Flow<Boolean> = context.pureMusicDataStore.data.map { prefs ->
+        prefs[Keys.SHOW_VINYL_SPECTRUM] ?: true
     }
 
     val karaokeLyricModeFlow: Flow<KaraokeLyricMode> = context.pureMusicDataStore.data.map { prefs ->
@@ -496,6 +506,14 @@ class PlaylistRepository(private val context: Context) {
 
     suspend fun setSpectrumStyle(style: SpectrumStyle) {
         context.pureMusicDataStore.edit { it[Keys.SPECTRUM_STYLE] = style.name }
+    }
+
+    suspend fun setShowPosterWall(enabled: Boolean) {
+        context.pureMusicDataStore.edit { it[Keys.SHOW_POSTER_WALL] = enabled }
+    }
+
+    suspend fun setShowVinylSpectrum(enabled: Boolean) {
+        context.pureMusicDataStore.edit { it[Keys.SHOW_VINYL_SPECTRUM] = enabled }
     }
 
     suspend fun setKaraokeLyricMode(mode: KaraokeLyricMode) {

@@ -235,6 +235,8 @@ private fun PureMusicApp(
     val replayGainEnabled by viewModel.replayGainEnabled.collectAsStateWithLifecycle()
     val perDeviceEqEnabled by viewModel.perDeviceEqEnabled.collectAsStateWithLifecycle()
     val cueSupportEnabled by viewModel.cueSupportEnabled.collectAsStateWithLifecycle()
+    val showPosterWall by viewModel.showPosterWall.collectAsStateWithLifecycle()
+    val showVinylSpectrum by viewModel.showVinylSpectrum.collectAsStateWithLifecycle()
     val v120Scope = rememberCoroutineScope()
 
     val exportM3u8Launcher = rememberLauncherForActivityResult(
@@ -873,6 +875,10 @@ private fun PureMusicApp(
                     onSelectImmersionStyle = viewModel::setImmersionStyle,
                     spectrumStyle = spectrumStyle,
                     onSelectSpectrumStyle = viewModel::setSpectrumStyle,
+                    showPosterWall = showPosterWall,
+                    onToggleShowPosterWall = { viewModel.setShowPosterWall(!showPosterWall) },
+                    showVinylSpectrum = showVinylSpectrum,
+                    onToggleShowVinylSpectrum = { viewModel.setShowVinylSpectrum(!showVinylSpectrum) },
                     onAdjustLyricOffset = viewModel::adjustCurrentLyricOffset,
                     onResetLyricOffset = viewModel::resetCurrentLyricOffset,
                 )

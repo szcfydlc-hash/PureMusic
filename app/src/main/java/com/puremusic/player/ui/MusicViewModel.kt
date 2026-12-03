@@ -381,6 +381,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = SpectrumStyle.SILK_RIBBON,
     )
 
+    val showPosterWall: StateFlow<Boolean> = playlistRepository.showPosterWallFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = true,
+    )
+
+    val showVinylSpectrum: StateFlow<Boolean> = playlistRepository.showVinylSpectrumFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = true,
+    )
+
     val karaokeLyricMode: StateFlow<KaraokeLyricMode> = playlistRepository.karaokeLyricModeFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -1195,6 +1207,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSpectrumStyle(style: SpectrumStyle) {
         viewModelScope.launch { playlistRepository.setSpectrumStyle(style) }
+    }
+
+    fun setShowPosterWall(enabled: Boolean) {
+        viewModelScope.launch { playlistRepository.setShowPosterWall(enabled) }
+    }
+
+    fun setShowVinylSpectrum(enabled: Boolean) {
+        viewModelScope.launch { playlistRepository.setShowVinylSpectrum(enabled) }
     }
 
     fun setKaraokeLyricMode(mode: KaraokeLyricMode) {
