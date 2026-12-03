@@ -266,10 +266,19 @@ fun SettingsScreen(
 
     val settingsContext = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val canvasBg = MaterialTheme.colorScheme.background
-    val cardBg = MaterialTheme.colorScheme.surface
+    val headerBg = if (isDark) Color(0xFF171615) else MaterialTheme.colorScheme.surface
+    val canvasBg = when {
+        isDark -> Color(0xFF101010)
+        backgroundStyle == BackgroundStyle.PURE_WHITE -> Color(0xFFF1F3F6)
+        else -> Color(0xFFEDE7DC)
+    }
+    val cardBg = when {
+        isDark -> Color(0xFF1B1A18)
+        backgroundStyle == BackgroundStyle.PURE_WHITE -> Color(0xFFFFFFFF)
+        else -> Color(0xFFFAF8F3)
+    }
     val outlineColor = MaterialTheme.colorScheme.outline
-    val cardRadius = if (liquidGlassEnabled) 18.dp else 9.dp
+    val cardRadius = if (liquidGlassEnabled) 18.dp else 14.dp
     val switchColors = SwitchDefaults.colors(
         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
         checkedTrackColor = MaterialTheme.colorScheme.primary,
@@ -292,11 +301,12 @@ fun SettingsScreen(
                 .widthIn(max = 680.dp)
                 .statusBarsPadding(),
         ) {
-            // Sticky Header + 4-Pill Quick-Jump Bar
+            // Layer 1: Pinned Header Surface + 5-Tab Scroll-Spy Bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
+                    .background(headerBg)
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -411,7 +421,7 @@ fun SettingsScreen(
                 item(key = "sec_appearance") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Card 2: 悬浮与液态玻璃 (with live press-testable crystal glass preview!)
-            SettingsSectionHeader("悬浮与液态玻璃")
+            SettingsSectionHeader("悬浮与液态玻璃", "01", "外观")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -654,7 +664,7 @@ fun SettingsScreen(
                 item(key = "sec_typography") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Card 2.5: 迷你播放条 (3 Styles + Custom Height Ruler)
-            SettingsSectionHeader("迷你播放条")
+            SettingsSectionHeader("迷你播放条", "02", "排印")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -717,7 +727,7 @@ fun SettingsScreen(
             }
 
             // Card 3: 外观与排版
-            SettingsSectionHeader("外观与排版")
+            SettingsSectionHeader("外观与排版", "03", "排印")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -901,7 +911,7 @@ fun SettingsScreen(
 
 
             // Card 4: 字体与纸色
-            SettingsSectionHeader("字体与纸色")
+            SettingsSectionHeader("字体与纸色", "04", "排印")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -1311,7 +1321,7 @@ fun SettingsScreen(
                 item(key = "sec_library") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Card 5: 曲库管理
-            SettingsSectionHeader("曲库管理")
+            SettingsSectionHeader("曲库管理", "05", "曲库")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -1491,7 +1501,7 @@ fun SettingsScreen(
                 item(key = "sec_audio") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Card 6: 播放与音效
-            SettingsSectionHeader("播放与音效")
+            SettingsSectionHeader("播放与音效", "06", "音效")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -1715,7 +1725,7 @@ fun SettingsScreen(
                 item(key = "sec_about") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Card 7: 关于
-            SettingsSectionHeader("关于")
+            SettingsSectionHeader("关于", "07", "关于")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -1740,7 +1750,7 @@ fun SettingsScreen(
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text(
-                            text = "v1.4",
+                            text = "v1.5",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
@@ -1956,25 +1966,62 @@ private fun VintageRulerSlider(
 }
 
 @Composable
-private fun SettingsSectionHeader(title: String) {
+private fun SettingsSectionHeader(
+    title: String,
+    indexBadge: String = "",
+    categoryTag: String = "",
+) {
     Row(
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(MaterialTheme.colorScheme.primary),
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (indexBadge.isNotBlank()) {
+                Text(
+                    text = indexBadge,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(13.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.4.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (categoryTag.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = categoryTag,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
     }
 }
 

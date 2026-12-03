@@ -610,6 +610,26 @@ class OnlineMetadataRepository(private val context: Context) {
         }
     }
 
+    private val recentAiPickedIds = LinkedHashSet<Long>()
+
+    private fun inferGenreByLocalRules(song: Song): String {
+        val hay = "${song.title} ${song.artist} ${song.album} ${song.filePath}".lowercase()
+        return when {
+            listOf("dj", "remix", "edm", "electro", "club", "house", "techno", "dubstep", "电音").any { it in hay } -> "电子"
+            listOf("ost", "原声", "主题曲", "插曲", "片尾曲", "soundtrack", "movie", "anime").any { it in hay } -> "OST"
+            listOf("钢琴", "纯音乐", "轻音乐", "伴奏", "instrumental", "piano", "violin", "久石让", "坂本龙一", "bandari", "理查德", "贝多芬", "莫扎特", "肖邦").any { it in hay } ->
+                if (listOf("贝多芬", "莫扎特", "肖邦", "巴赫", "交响", "symphony", "concerto").any { it in hay }) "古典" else "纯音乐"
+            listOf("jazz", "爵士", "blues", "蓝调", "norah jones", "chet baker", "小野丽莎").any { it in hay } -> "爵士"
+            listOf("rap", "hip-hop", "hiphop", "说唱", "嘻哈", "eminem", "kendrick", "drake", "热狗", "gai").any { it in hay } -> "说唱"
+            listOf("rock", "metal", "punk", "摇滚", "beyond", "五月天", "linkin park", "coldplay", "nirvana", "queen", "汪峰", "许巍", "朴树", "逃跑计划").any { it in hay } -> "摇滚"
+            listOf("folk", "民谣", "赵雷", "陈粒", "宋冬野", "好妹妹", "房东的猫", "李志", "马頔").any { it in hay } -> "民谣"
+            listOf("r&b", "soul", "陶喆", "方大同", "王力宏", "rihanna", "weeknd", "bruno mars", "sistar", "cassie", "ne-yo", "usher", "alicia keys").any { it in hay } -> "R&B"
+            listOf("古风", "戏腔", "银临", "河图", "霍尊", "等什么君", "双笙").any { it in hay } -> "古风"
+            listOf("周杰伦", "林俊杰", "陈奕迅", "邓紫棋", "孙燕姿", "梁静茹", "张学友", "王菲", "游鸿明", "蔡依林", "薛之谦", "毛不易", "张杰", "李荣浩", "taylor swift", "adele", "ed sheeran", "charlie puth").any { it in hay } -> "流行"
+            else -> ""
+        }
+    }
+
     private fun mapEnglishGenreToChinese(raw: String): String {
         val g = raw.lowercase()
         return when {
@@ -622,7 +642,7 @@ class OnlineMetadataRepository(private val context: Context) {
             "folk" in g || "country" in g || "singer/songwriter" in g || "acoustic" in g -> "民谣"
             "soundtrack" in g || "anime" in g || "ost" in g -> "OST"
             "instrumental" in g || "new age" in g -> "纯音乐"
-            "pop" in g || "mandopop" in g || "cantopop" in g || "k-pop" in g || "j-pop" in g -> "流行"
+            "pop" in g || "mandopop" in g || "cantopop" in g || "k-pop" in g || "j-pop" in g || "流行" in g -> "流行"
             else -> if (raw.isNotBlank()) "流行" else ""
         }
     }
@@ -646,9 +666,12 @@ class OnlineMetadataRepository(private val context: Context) {
             val results = mutableListOf<AiMetadataSuggestion>()
             val needOnline = mutableListOf<Song>()
 
+            // Step 1: Instant zero-network local inference across the ENTIRE library (album siblings + artist/keyword rules)
             for (s in candidates) {
                 val inherited = if (s.genre.isBlank()) albumKnownGenre[s.album.trim().lowercase()].orEmpty() else ""
-                if (inherited.isNotBlank()) {
+                val ruleGenre = if (s.genre.isBlank() && inherited.isBlank()) inferGenreByLocalRules(s) else ""
+                val localGenre = inherited.ifBlank { ruleGenre }
+                if (localGenre.isNotBlank()) {
                     results.add(
                         AiMetadataSuggestion(
                             songId = s.id,
@@ -658,27 +681,33 @@ class OnlineMetadataRepository(private val context: Context) {
                             originalGenre = s.genre,
                             suggestedArtist = s.artist,
                             suggestedAlbum = s.album,
-                            suggestedGenre = inherited,
+                            suggestedGenre = localGenre,
                             selected = true,
                         ),
                     )
-                } else if (needOnline.size < 36) {
+                } else {
                     needOnline.add(s)
                 }
             }
 
-            // Concurrent free iTunes Search lookup (no API key required!)
+            // Step 2: Concurrent free iTunes Search (CN store first for Chinese metadata, fallback global)
+            val onlineBatch = needOnline.shuffled().take(36)
             val onlineResults = coroutineScope {
-                needOnline.chunked(6).flatMap { batch ->
+                onlineBatch.chunked(6).flatMap { batch ->
                     batch.map { s ->
                         async(Dispatchers.IO) {
                             runCatching {
                                 val q = if (s.artist != "未知歌手") "${s.title} ${s.artist}" else s.title
                                 val encoded = URLEncoder.encode(q, "UTF-8")
-                                val url = "https://itunes.apple.com/search?term=$encoded&entity=song&limit=1"
-                                val json = httpGetText(url)
-                                val first = JSONObject(json).optJSONArray("results")?.optJSONObject(0)
-                                    ?: return@runCatching null
+                                var first = JSONObject(
+                                    httpGetText("https://itunes.apple.com/search?term=$encoded&country=CN&lang=zh_cn&entity=song&limit=1"),
+                                ).optJSONArray("results")?.optJSONObject(0)
+                                if (first == null) {
+                                    first = JSONObject(
+                                        httpGetText("https://itunes.apple.com/search?term=$encoded&entity=song&limit=1"),
+                                    ).optJSONArray("results")?.optJSONObject(0)
+                                }
+                                first ?: return@runCatching null
                                 val rawGenre = first.optString("primaryGenreName").trim()
                                 val cnGenre = mapEnglishGenreToChinese(rawGenre).ifBlank { s.genre }
                                 val colName = first.optString("collectionName").trim().ifBlank { s.album }
@@ -704,7 +733,7 @@ class OnlineMetadataRepository(private val context: Context) {
                 }
             }
             results.addAll(onlineResults)
-            results
+            results.distinctBy { it.songId }
         }
     }
 
@@ -716,54 +745,18 @@ class OnlineMetadataRepository(private val context: Context) {
             val candidates = songs.filter {
                 it.genre.isBlank() || it.album == "未知专辑" || it.artist == "未知歌手"
             }.ifEmpty { songs }
-
             if (candidates.isEmpty()) return@runCatching emptyList()
-
-            // Step 1: Fast zero-network local inference (inherit genre from same-album siblings)
-            val albumKnownGenre = songs
-                .filter { it.genre.isNotBlank() && it.album.isNotBlank() && it.album != "未知专辑" }
-                .groupBy { it.album.trim().lowercase() }
-                .mapValues { (_, list) ->
-                    list.groupingBy { it.genre.trim() }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
-                }
-
-            val localSuggestions = mutableListOf<AiMetadataSuggestion>()
-            val remainingForAi = mutableListOf<Song>()
-            for (s in candidates) {
-                val inherited = if (s.genre.isBlank()) albumKnownGenre[s.album.trim().lowercase()].orEmpty() else ""
-                if (inherited.isNotBlank()) {
-                    localSuggestions.add(
-                        AiMetadataSuggestion(
-                            songId = s.id,
-                            originalTitle = s.title,
-                            originalArtist = s.artist,
-                            originalAlbum = s.album,
-                            originalGenre = s.genre,
-                            suggestedArtist = s.artist,
-                            suggestedAlbum = s.album,
-                            suggestedGenre = inherited,
-                            selected = true,
-                        ),
-                    )
-                } else {
-                    remainingForAi.add(s)
-                }
-            }
-
-            // If user hasn't configured API key and we already found local matches, return them immediately
             if (settings.customApiKey.isBlank()) {
-                if (localSuggestions.isNotEmpty()) return@runCatching localSuggestions.take(40)
-                error("请先在「设置 -> 歌词与翻译 -> 自定义接口」填写 API Key")
+                error("请先在「设置 -> 在线翻译接口」选择 DeepSeek 等平台并填写 API Key")
             }
 
-            // Step 2: Fast single-batch AI scan (15 songs max per click so it finishes in ~3-5s without timeout)
-            val aiBatch = remainingForAi.take(15)
-            if (aiBatch.isEmpty()) return@runCatching localSuggestions.take(40)
-
+            // Shuffle so repeated scans cover fresh uncategorized tracks instead of sticking to the first 15
+            val aiBatch = candidates.shuffled().take(20)
             val byId = aiBatch.associateBy { it.id }
-            val sysPrompt = "You are a music metadata archivist. For each song, output JSON array of {id, artist, album, genre}. " +
+            val results = mutableListOf<AiMetadataSuggestion>()
+            val sysPrompt = "You are a Chinese music metadata archivist. For each song, output JSON array of {id, artist, album, genre}. " +
                 "genre MUST be one of [流行, 摇滚, R&B, 爵士, 古典, 电子, 民谣, 说唱, OST, 古风, 纯音乐]. " +
-                "Fix 未知专辑/未知歌手 if known. Output ONLY raw JSON array."
+                "Fix 未知专辑/未知歌手 using Simplified Chinese official names if known. Output ONLY raw JSON array."
             val listText = aiBatch.joinToString("\n") { s ->
                 "${s.id}|${s.title}|${s.artist}|${s.album}"
             }
@@ -782,7 +775,7 @@ class OnlineMetadataRepository(private val context: Context) {
                     val newAlbum = obj.optString("album", orig.album).trim().ifBlank { orig.album }
                     val newGenre = obj.optString("genre", orig.genre).trim().ifBlank { orig.genre }
                     if (newArtist != orig.artist || newAlbum != orig.album || newGenre != orig.genre) {
-                        localSuggestions.add(
+                        results.add(
                             AiMetadataSuggestion(
                                 songId = orig.id,
                                 originalTitle = orig.title,
@@ -798,7 +791,7 @@ class OnlineMetadataRepository(private val context: Context) {
                     }
                 }
             }
-            localSuggestions
+            results
         }
     }
 
@@ -810,33 +803,59 @@ class OnlineMetadataRepository(private val context: Context) {
         runCatching {
             val cleanPrompt = prompt.trim()
             if (cleanPrompt.isBlank()) error("请输入你想创建的歌单描述")
+
+            // Deduplicate duplicate file copies (same title + artist) & avoid recently generated songs
+            val uniqueSongs = songs
+                .distinctBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
+            if (uniqueSongs.isEmpty()) error("当前曲库暂无歌曲")
+
+            val freshFirst = uniqueSongs.filter { it.id !in recentAiPickedIds }.shuffled() +
+                uniqueSongs.filter { it.id in recentAiPickedIds }.shuffled()
+
             if (settings.customApiKey.isBlank()) {
                 val p = cleanPrompt.lowercase()
-                val matched = songs.filter { s ->
-                    val hay = "${s.title} ${s.artist} ${s.album} ${s.genre} ${s.filePath}".lowercase()
+                val scored = freshFirst.filter { s ->
+                    val inferred = s.genre.ifBlank { inferGenreByLocalRules(s) }
+                    val hay = "${s.title} ${s.artist} ${s.album} $inferred ${s.filePath}".lowercase()
                     when {
                         "r&b" in p || "soul" in p -> "r&b" in hay || "soul" in hay
                         "摇滚" in p || "rock" in p -> "摇滚" in hay || "rock" in hay
                         "爵士" in p || "jazz" in p -> "爵士" in hay || "jazz" in hay
                         "民谣" in p || "雨" in p -> "民谣" in hay || "folk" in hay
                         "纯音乐" in p || "专注" in p || "古典" in p -> "纯音乐" in hay || "古典" in hay || "instrumental" in hay
+                        "电子" in p || "运动" in p || "跑" in p || "节奏" in p -> "电子" in hay || "说唱" in hay || "r&b" in hay
                         "无损" in p || "hi-res" in p -> s.filePath.lowercase().let { ".flac" in it || ".ape" in it || ".wav" in it }
                         else -> p.split(" ", "、", "的").any { kw -> kw.length >= 2 && kw in hay }
                     }
-                }.ifEmpty { songs.shuffled().take(20) }.take(25)
+                }
+                val finalPicked = (scored + freshFirst.filter { it !in scored })
+                    .distinctBy { it.id }
+                    .take(20)
+                finalPicked.forEach { recentAiPickedIds.add(it.id) }
+                if (recentAiPickedIds.size > uniqueSongs.size * 0.75) recentAiPickedIds.clear()
                 val shortTitle = cleanPrompt.replace(Regex("""挑\s*\d+\s*首"""), "").trim().take(12).ifBlank { "智能精选" }
-                return@runCatching AiPlaylistResult(name = shortTitle, songIds = matched.map { it.id })
+                return@runCatching AiPlaylistResult(name = shortTitle, songIds = finalPicked.map { it.id })
             }
-            val pool = songs.take(120)
-            if (pool.isEmpty()) error("当前曲库暂无歌曲")
+
+            // Build a diverse 130-song candidate pool (keyword-relevant + shuffled fresh songs across whole library)
+            val p = cleanPrompt.lowercase()
+            val relevant = freshFirst.filter { s ->
+                val inferred = s.genre.ifBlank { inferGenreByLocalRules(s) }
+                val hay = "${s.title} ${s.artist} ${s.album} $inferred".lowercase()
+                p.split(" ", "、", "的", "和").any { kw -> kw.length >= 2 && kw in hay }
+            }.take(45)
+            val restPool = freshFirst.filter { it !in relevant }.take(130 - relevant.size)
+            val pool = (relevant + restPool).shuffled()
             val validIds = pool.map { it.id }.toSet()
 
             val catalogText = pool.joinToString("\n") { s ->
-                "${s.id}|${s.title}|${s.artist}|${s.genre.ifBlank { s.album }}"
+                val g = s.genre.ifBlank { inferGenreByLocalRules(s) }.ifBlank { s.album }
+                "${s.id}|${s.title}|${s.artist}|$g"
             }
-            val sysPrompt = "You are a music curator. Based on the user request and local song catalog (id|title|artist|genre_or_album), " +
-                "select matching songs and create a concise poetic Chinese playlist name. " +
-                "Return ONLY a JSON object: {\"name\": \"...\", \"songIds\": [123, 456]}. No markdown fences."
+            val sysPrompt = "You are a music curator. From the diverse local song catalog (id|title|artist|genre_or_album), " +
+                "pick 15-22 DISTINCT songs that best match the user's mood/genre request and invent a poetic Chinese playlist title. " +
+                "Do NOT repeat the same artist more than 3 times unless requested. " +
+                "Return ONLY JSON: {\"name\": \"...\", \"songIds\": [123, 456]}."
             val userMsg = "User request: $cleanPrompt\n\nCatalog:\n$catalogText"
             val rawJson = callOpenAiJson(sysPrompt, userMsg, settings).getOrThrow()
             val objStart = rawJson.indexOf('{')
@@ -851,6 +870,8 @@ class OnlineMetadataRepository(private val context: Context) {
                 if (id in validIds && id !in pickedIds) pickedIds.add(id)
             }
             if (pickedIds.isEmpty()) error("未匹配到符合条件的本地歌曲，请换个描述试试")
+            pickedIds.forEach { recentAiPickedIds.add(it) }
+            if (recentAiPickedIds.size > uniqueSongs.size * 0.75) recentAiPickedIds.clear()
             AiPlaylistResult(name = name, songIds = pickedIds)
         }
     }

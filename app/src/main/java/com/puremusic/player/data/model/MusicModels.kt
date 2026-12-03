@@ -244,6 +244,7 @@ enum class ImmersionLyricStyle(val label: String) {
     VINYL_STUDY("黑胶书房"),
     SPATIAL_GALLERY("空间唱片廊"),
     VINYL_LIGHTFIELD("黑胶光场"),
+    RETRO_CASSETTE("复古磁带"),
 }
 
 enum class SpectrumStyle(val label: String) {
@@ -251,6 +252,8 @@ enum class SpectrumStyle(val label: String) {
     HARMONIC_STRINGS("极简弦波"),
     DOT_MATRIX("点阵峰标"),
     INK_MOUNTAIN("水墨声山"),
+    TWIN_VU_METER("复古双指针 VU"),
+    INK_RAIN_RIPPLES("宣纸雨涟漪"),
 }
 
 enum class LyricTranslationEngine(val label: String, val shortLabel: String, val desc: String) {

@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Check
@@ -188,7 +190,7 @@ fun ImmersiveLyricsHost(
     val view = LocalView.current
     val sceneHasDarkBackdrop = when (style) {
         ImmersionLyricStyle.SPATIAL_GALLERY, ImmersionLyricStyle.VINYL_LIGHTFIELD -> true
-        ImmersionLyricStyle.VINYL_STUDY, ImmersionLyricStyle.ARCHITECTURAL_GRID -> isDarkTheme
+        ImmersionLyricStyle.VINYL_STUDY, ImmersionLyricStyle.ARCHITECTURAL_GRID, ImmersionLyricStyle.RETRO_CASSETTE -> isDarkTheme
     }
     DisposableEffect(sceneHasDarkBackdrop, isDarkTheme) {
         val window = (view.context as? Activity)?.window
@@ -310,6 +312,43 @@ fun ImmersiveLyricsHost(
                     lyricStyleItalic = lyricStyleItalic,
                     dynamicAccent = dynamicAccent,
                     dynamicGlow = dynamicGlow,
+                    currentStyle = targetStyle,
+                    isTranslatingLyrics = isTranslatingLyrics,
+                    showOffsetBar = showOffsetBar,
+                    lyricOffsetMs = lyricOffsetMs,
+                    onToggleOffsetBar = { showOffsetBar = !showOffsetBar },
+                    onSelectStyle = onSelectStyle,
+                    spectrumStyle = spectrumStyle,
+                    onSelectSpectrumStyle = onSelectSpectrumStyle,
+                    onBackToVinyl = onBackToVinyl,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onSeekTo = onSeekTo,
+                    onTranslateLyrics = onTranslateLyrics,
+                    onOpenLyricsSearch = onOpenLyricsSearch,
+                    onOpenCoverSearch = onOpenCoverSearch,
+                    onOpenFullLyricsSheet = onOpenFullLyricsSheet,
+                    onAdjustLyricOffset = onAdjustLyricOffset,
+                    onResetLyricOffset = onResetLyricOffset,
+                )
+            }
+
+            ImmersionLyricStyle.RETRO_CASSETTE -> {
+                RetroCassetteImmersiveView(
+                    song = song,
+                    lyrics = lyrics,
+                    audioSpec = audioSpec,
+                    activeIdx = activeIdx,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    isPlaying = isPlaying,
+                    spectrumBands = spectrumBands,
+                    vinylRotationProvider = vinylRotationProvider,
+                    lyricFamily = lyricFamily,
+                    lyricStyleItalic = lyricStyleItalic,
+                    dynamicAccent = dynamicAccent,
+                    isDarkTheme = isDarkTheme,
                     currentStyle = targetStyle,
                     isTranslatingLyrics = isTranslatingLyrics,
                     showOffsetBar = showOffsetBar,
@@ -1976,6 +2015,89 @@ fun LiveSpectrumWaveformSeekBar(
                         drawCircle(color = needleColor.copy(alpha = 0.30f), radius = d * 1.9f, center = Offset(playheadX, playheadRidgeY))
                         drawPath(path = diamond, color = needleColor)
                     }
+                    SpectrumStyle.TWIN_VU_METER -> {
+                        val halfW = (totalW - 14f) / 2f
+                        val bassAvg = (0 until (barCount / 3).coerceAtLeast(1)).map { animatedLevels[it] }.average().toFloat().coerceIn(0f, 1f)
+                        val highAvg = ((barCount / 3) until barCount).map { animatedLevels[it] }.average().toFloat().coerceIn(0f, 1f)
+                        val levels = floatArrayOf(bassAvg, highAvg)
+                        val labels = arrayOf("L", "R")
+                        for (ch in 0..1) {
+                            val left = ch * (halfW + 14f)
+                            val rect = androidx.compose.ui.geometry.Rect(left, 2f, left + halfW, totalH - 2f)
+                            drawRoundRect(
+                                color = unplayedColor.copy(alpha = 0.14f),
+                                topLeft = Offset(rect.left, rect.top),
+                                size = androidx.compose.ui.geometry.Size(rect.width, rect.height),
+                                cornerRadius = CornerRadius(8f, 8f),
+                            )
+                            drawRoundRect(
+                                color = unplayedColor.copy(alpha = 0.38f),
+                                topLeft = Offset(rect.left, rect.top),
+                                size = androidx.compose.ui.geometry.Size(rect.width, rect.height),
+                                cornerRadius = CornerRadius(8f, 8f),
+                                style = Stroke(width = 1.0f),
+                            )
+                            val pivX = rect.center.x
+                            val pivY = rect.bottom + rect.height * 0.28f
+                            val arcR = rect.height * 0.96f
+                            for (t in 0..10) {
+                                val deg = -132f + t * 8.4f
+                                val rad = Math.toRadians(deg.toDouble())
+                                val isRed = t >= 8
+                                val tickCol = if (isRed) playedColor else unplayedColor.copy(alpha = 0.55f)
+                                val r0 = arcR * (if (t % 2 == 0) 0.84f else 0.89f)
+                                val r1 = arcR * 0.96f
+                                drawLine(
+                                    color = tickCol,
+                                    start = Offset(pivX + kotlin.math.cos(rad).toFloat() * r0, pivY + kotlin.math.sin(rad).toFloat() * r0),
+                                    end = Offset(pivX + kotlin.math.cos(rad).toFloat() * r1, pivY + kotlin.math.sin(rad).toFloat() * r1),
+                                    strokeWidth = if (isRed) 1.5f else 1.0f,
+                                )
+                            }
+                            val needleDeg = -130f + levels[ch] * 80f
+                            val nRad = Math.toRadians(needleDeg.toDouble())
+                            drawLine(
+                                color = playedColor,
+                                start = Offset(pivX, rect.bottom - 2f),
+                                end = Offset(pivX + kotlin.math.cos(nRad).toFloat() * arcR * 0.92f, pivY + kotlin.math.sin(nRad).toFloat() * arcR * 0.92f),
+                                strokeWidth = 2.0f,
+                                cap = StrokeCap.Round,
+                            )
+                            drawCircle(color = playedColor, radius = 3.2f, center = Offset(pivX, rect.bottom - 2f))
+                        }
+                    }
+
+                    SpectrumStyle.INK_RAIN_RIPPLES -> {
+                        val dropCount = 7
+                        val stepW = totalW / dropCount
+                        val centerY = totalH / 2f
+                        val maxR = (minOf(stepW * 0.44f, totalH * 0.46f)).coerceAtLeast(8f)
+                        for (d in 0 until dropCount) {
+                            val bStart = (d * barCount) / dropCount
+                            val bEnd = (((d + 1) * barCount) / dropCount).coerceAtLeast(bStart + 1)
+                            var sum = 0f
+                            for (k in bStart until bEnd) sum += animatedLevels[k]
+                            val energy = (sum / (bEnd - bStart)).coerceIn(0.08f, 1f)
+                            val cx = stepW * (d + 0.5f)
+                            val isPlayedSide = cx <= playheadX
+                            val ringBase = if (isPlayedSide) playedColor else unplayedColor
+                            for (ring in 1..3) {
+                                val r = maxR * (0.28f + energy * 0.72f) * (ring / 3f)
+                                val alpha = (0.55f - ring * 0.14f).coerceAtLeast(0.12f)
+                                drawCircle(
+                                    color = ringBase.copy(alpha = alpha),
+                                    radius = r,
+                                    center = Offset(cx, centerY),
+                                    style = Stroke(width = if (ring == 1) 1.4f else 0.9f),
+                                )
+                            }
+                            drawCircle(
+                                color = playedColor.copy(alpha = 0.45f + energy * 0.55f),
+                                radius = (2.2f + energy * 3.8f),
+                                center = Offset(cx, centerY),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -3022,6 +3144,487 @@ fun ImmersiveControlSheet(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * 5. 复古磁带 (Retro Cassette Deck) — 自动适配浅色暖瓷博朗机 / 深色曜石琥珀背光卡座
+ */
+@Composable
+private fun RetroCassetteImmersiveView(
+    song: Song,
+    lyrics: List<LyricLine>,
+    audioSpec: AudioTechSpec,
+    activeIdx: Int,
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    spectrumBands: FloatArray,
+    vinylRotationProvider: () -> Float,
+    lyricFamily: FontFamily,
+    lyricStyleItalic: Boolean,
+    dynamicAccent: Color,
+    isDarkTheme: Boolean,
+    currentStyle: ImmersionLyricStyle,
+    isTranslatingLyrics: Boolean,
+    showOffsetBar: Boolean,
+    lyricOffsetMs: Long,
+    onToggleOffsetBar: () -> Unit,
+    onSelectStyle: (ImmersionLyricStyle) -> Unit,
+    spectrumStyle: SpectrumStyle,
+    onSelectSpectrumStyle: (SpectrumStyle) -> Unit,
+    onBackToVinyl: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onTranslateLyrics: () -> Unit,
+    onOpenLyricsSearch: () -> Unit,
+    onOpenCoverSearch: () -> Unit,
+    onOpenFullLyricsSheet: () -> Unit,
+    onAdjustLyricOffset: (Long) -> Unit,
+    onResetLyricOffset: () -> Unit,
+) {
+    val bgColor = if (isDarkTheme) Color(0xFF151413) else Color(0xFFF4F0E8)
+    val inkPrimary = if (isDarkTheme) Color(0xFFF3ECE0) else Color(0xFF1C1917)
+    val inkMuted = if (isDarkTheme) Color(0xFFA2998C) else Color(0xFF6B645C)
+    val accent = if (isDarkTheme) Color(0xFFE2A857) else Color(0xFFA93226)
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val activeLine = lyrics.getOrNull(activeIdx)
+    val nextLine = lyrics.getOrNull(activeIdx + 1)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            ImmersiveTopBar(
+                title = if (audioSpec.displayText.isNotBlank()) "复古磁带 · ${audioSpec.displayText}" else "复古磁带 · SIDE A",
+                inkColor = inkPrimary,
+                currentStyle = currentStyle,
+                isDarkSurface = isDarkTheme,
+                isTranslatingLyrics = isTranslatingLyrics,
+                onSelectStyle = onSelectStyle,
+                currentSpectrumStyle = spectrumStyle,
+                onSelectSpectrumStyle = onSelectSpectrumStyle,
+                onBack = onBackToVinyl,
+                onTranslateLyrics = onTranslateLyrics,
+                onToggleOffsetBar = onToggleOffsetBar,
+                onOpenLyricsSearch = onOpenLyricsSearch,
+                onOpenCoverSearch = onOpenCoverSearch,
+                onOpenFullLyricsSheet = onOpenFullLyricsSheet,
+            )
+
+            // Centerpiece: Photorealistic Tactile Cassette Deck Bay
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.52f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (isDarkTheme) {
+                            Brush.verticalGradient(listOf(Color(0xFF2B2825), Color(0xFF1A1816)))
+                        } else {
+                            Brush.verticalGradient(listOf(Color(0xFFDED9CE), Color(0xFFECE7DD)))
+                        },
+                    )
+                    .border(
+                        width = 1.5.dp,
+                        color = if (isDarkTheme) Color(0xFF4A453E) else Color(0xFFC8C1B4),
+                        shape = RoundedCornerShape(18.dp),
+                    )
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val angleDeg = vinylRotationProvider()
+
+                    // Warm amber interior backlight in Dark Mode
+                    if (isDarkTheme) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFE2A857).copy(alpha = 0.28f),
+                                    Color(0xFFE2A857).copy(alpha = 0.06f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                            cornerRadius = CornerRadius(12f, 12f),
+                        )
+                    }
+
+                    // Cassette Shell
+                    val shellColor = if (isDarkTheme) Color(0xFF23211E) else Color(0xFFF6F2E9)
+                    val shellStroke = if (isDarkTheme) Color(0xFF524B42) else Color(0xFFC9C2B5)
+                    drawRoundRect(
+                        color = shellColor,
+                        cornerRadius = CornerRadius(14f, 14f),
+                    )
+                    drawRoundRect(
+                        color = shellStroke,
+                        cornerRadius = CornerRadius(14f, 14f),
+                        style = Stroke(width = 2.0f),
+                    )
+
+                    // 4 Corner Micro Screws
+                    val screwOff = 14f
+                    val screwColor = if (isDarkTheme) Color(0xFF6A6359) else Color(0xFFB4ACA0)
+                    listOf(
+                        Offset(screwOff, screwOff),
+                        Offset(w - screwOff, screwOff),
+                        Offset(screwOff, h - screwOff),
+                        Offset(w - screwOff, h - screwOff),
+                    ).forEach { pt ->
+                        drawCircle(color = screwColor, radius = 4.5f, center = pt, style = Stroke(width = 1.2f))
+                        drawLine(
+                            color = screwColor,
+                            start = Offset(pt.x - 3f, pt.y),
+                            end = Offset(pt.x + 3f, pt.y),
+                            strokeWidth = 1.0f,
+                        )
+                    }
+
+                    // Top Craft-Paper Label Strip
+                    val labelLeft = w * 0.08f
+                    val labelRight = w * 0.92f
+                    val labelTop = h * 0.08f
+                    val labelBottom = h * 0.34f
+                    drawRoundRect(
+                        color = if (isDarkTheme) Color(0xFFEAE2D0) else Color(0xFFE5D7BE),
+                        topLeft = Offset(labelLeft, labelTop),
+                        size = androidx.compose.ui.geometry.Size(labelRight - labelLeft, labelBottom - labelTop),
+                        cornerRadius = CornerRadius(6f, 6f),
+                    )
+
+                    // Central Transparent Tape Window
+                    val winLeft = w * 0.14f
+                    val winRight = w * 0.86f
+                    val winTop = h * 0.36f
+                    val winBottom = h * 0.74f
+                    drawRoundRect(
+                        color = if (isDarkTheme) Color(0xFF141311) else Color(0xFFDAD4C8),
+                        topLeft = Offset(winLeft, winTop),
+                        size = androidx.compose.ui.geometry.Size(winRight - winLeft, winBottom - winTop),
+                        cornerRadius = CornerRadius(10f, 10f),
+                    )
+
+                    // Dynamic Magnetic Tape Spools (left shrinks as right grows with progress!)
+                    val leftCx = w * 0.31f
+                    val rightCx = w * 0.69f
+                    val reelCy = (winTop + winBottom) / 2f
+                    val hubR = (winBottom - winTop) * 0.24f
+                    val maxTapeR = (winBottom - winTop) * 0.47f
+                    val leftTapeR = hubR + (maxTapeR - hubR) * (1f - progress * 0.72f)
+                    val rightTapeR = hubR + (maxTapeR - hubR) * (0.28f + progress * 0.72f)
+                    val tapeColor = Color(0xFF1D1815)
+
+                    clipRect(left = winLeft, top = winTop, right = winRight, bottom = winBottom) {
+                        drawCircle(color = tapeColor, radius = leftTapeR, center = Offset(leftCx, reelCy))
+                        drawCircle(color = tapeColor, radius = rightTapeR, center = Offset(rightCx, reelCy))
+                        // Subtle tape concentric sheen
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.08f),
+                            radius = leftTapeR * 0.82f,
+                            center = Offset(leftCx, reelCy),
+                            style = Stroke(width = 1.2f),
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.08f),
+                            radius = rightTapeR * 0.82f,
+                            center = Offset(rightCx, reelCy),
+                            style = Stroke(width = 1.2f),
+                        )
+                    }
+
+                    // Spinning 6-Spoke Precision Reels
+                    val hubFill = if (isDarkTheme) Color(0xFFC8C2B8) else Color(0xFFF4F0E8)
+                    val hubCore = if (isDarkTheme) Color(0xFF22201D) else Color(0xFF2A2724)
+                    listOf(leftCx, rightCx).forEach { rCx ->
+                        drawCircle(color = hubFill, radius = hubR, center = Offset(rCx, reelCy))
+                        drawCircle(color = hubCore, radius = hubR * 0.62f, center = Offset(rCx, reelCy))
+                        for (sp in 0 until 6) {
+                            val rad = Math.toRadians((angleDeg * 1.4f + sp * 60f).toDouble())
+                            drawLine(
+                                color = hubFill,
+                                start = Offset(
+                                    rCx + kotlin.math.cos(rad).toFloat() * hubR * 0.25f,
+                                    reelCy + kotlin.math.sin(rad).toFloat() * hubR * 0.25f,
+                                ),
+                                end = Offset(
+                                    rCx + kotlin.math.cos(rad).toFloat() * hubR * 0.62f,
+                                    reelCy + kotlin.math.sin(rad).toFloat() * hubR * 0.62f,
+                                ),
+                                strokeWidth = 3.2f,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+
+                    // Center scale ticks (0 .. 50 .. 100)
+                    val midY = winBottom - 10f
+                    for (t in 0..10) {
+                        val tx = w * 0.42f + (w * 0.16f) * (t / 10f)
+                        drawLine(
+                            color = if (isDarkTheme) Color(0xFF8C8478) else Color(0xFF7A7369),
+                            start = Offset(tx, midY),
+                            end = Offset(tx, midY - if (t % 5 == 0) 9f else 5f),
+                            strokeWidth = 1.1f,
+                        )
+                    }
+
+                    // Bottom Trapezoid Capstan Housing
+                    val trapTop = h * 0.78f
+                    val trapPath = Path().apply {
+                        moveTo(w * 0.22f, h - 4f)
+                        lineTo(w * 0.27f, trapTop)
+                        lineTo(w * 0.73f, trapTop)
+                        lineTo(w * 0.78f, h - 4f)
+                        close()
+                    }
+                    drawPath(
+                        path = trapPath,
+                        color = if (isDarkTheme) Color(0xFF1A1816) else Color(0xFFECE6DA),
+                    )
+                    drawPath(
+                        path = trapPath,
+                        color = shellStroke.copy(alpha = 0.75f),
+                        style = Stroke(width = 1.2f),
+                    )
+                    val holeY = h * 0.89f
+                    listOf(0.32f, 0.41f, 0.59f, 0.68f).forEach { xf ->
+                        drawCircle(color = Color(0xFF141311), radius = 5.5f, center = Offset(w * xf, holeY))
+                    }
+                }
+
+                // Song Title + Artist printed cleanly on the Craft-Paper Cassette Label
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 14.dp, start = 28.dp, end = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "SIDE A  ·  ${audioSpec.format.ifBlank { "HI-RES" }}",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                        color = Color(0xFF5A5248),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "${song.title} — ${song.artist}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1C1917),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Counter + Miniature Twin VU Glow Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isDarkTheme) Color(0xFF1D1B18) else Color(0xFF242220))
+                        .border(
+                            0.8.dp,
+                            if (isDarkTheme) accent.copy(alpha = 0.35f) else Color(0xFF9C958A),
+                            RoundedCornerShape(8.dp),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "${formatDuration(positionMs)} / ${formatDuration(durationMs)}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 1.sp,
+                        ),
+                        color = if (isDarkTheme) accent else Color(0xFFF4EFE6),
+                    )
+                }
+
+                // Live miniature dual-channel VU needle strip
+                val bassLv = remember(spectrumBands) {
+                    if (spectrumBands.isEmpty()) 0.08f
+                    else spectrumBands.take(16).average().toFloat().coerceIn(0f, 1f)
+                }
+                val trebleLv = remember(spectrumBands) {
+                    if (spectrumBands.isEmpty()) 0.08f
+                    else spectrumBands.drop(16).take(24).average().toFloat().coerceIn(0f, 1f)
+                }
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isDarkTheme) Color(0xFF1B1917) else Color(0xFFEAE4D9))
+                        .border(
+                            0.75.dp,
+                            if (isDarkTheme) Color(0xFF3A3530) else Color(0xFFD0C8BA),
+                            RoundedCornerShape(8.dp),
+                        ),
+                ) {
+                    val half = size.width / 2f
+                    val levels = floatArrayOf(bassLv, trebleLv)
+                    for (c in 0..1) {
+                        val px = c * half + half / 2f
+                        val py = size.height + 6f
+                        val r = size.height * 0.92f
+                        for (t in 0..6) {
+                            val rad = Math.toRadians((-132.0 + t * 14.0))
+                            drawLine(
+                                color = if (t >= 5) accent else inkMuted.copy(alpha = 0.55f),
+                                start = Offset(px + kotlin.math.cos(rad).toFloat() * r * 0.78f, py + kotlin.math.sin(rad).toFloat() * r * 0.78f),
+                                end = Offset(px + kotlin.math.cos(rad).toFloat() * r * 0.94f, py + kotlin.math.sin(rad).toFloat() * r * 0.94f),
+                                strokeWidth = 1.2f,
+                            )
+                        }
+                        val nRad = Math.toRadians((-130.0 + levels[c] * 82.0))
+                        drawLine(
+                            color = accent,
+                            start = Offset(px, size.height - 2f),
+                            end = Offset(px + kotlin.math.cos(nRad).toFloat() * r * 0.88f, py + kotlin.math.sin(nRad).toFloat() * r * 0.88f),
+                            strokeWidth = 1.8f,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+
+            // Clean Hairline Scrub Slider
+            Slider(
+                value = progress,
+                onValueChange = { frac ->
+                    if (durationMs > 0L) onSeekTo((frac * durationMs).toLong())
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = inkMuted.copy(alpha = 0.25f),
+                ),
+                modifier = Modifier.fillMaxWidth().height(24.dp),
+            )
+
+            // Centered Bilingual Lyrics Display
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenFullLyricsSheet)
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = activeLine?.primaryText ?: song.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = lyricFamily,
+                        fontStyle = if (lyricStyleItalic) FontStyle.Italic else FontStyle.Normal,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = if (isDarkTheme) accent else inkPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val secondText = activeLine?.secondaryText ?: nextLine?.primaryText ?: song.artist
+                Text(
+                    text = secondText,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = lyricFamily,
+                    ),
+                    color = inkMuted,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // 5 Tactile Dieter Rams / Cassette Deck Physical Push Keys
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val keyBg = if (isDarkTheme) Color(0xFF262421) else Color(0xFFE7E2D8)
+                val keyBorder = if (isDarkTheme) Color(0xFF443E37) else Color(0xFFC5BEB2)
+                val keyShape = RoundedCornerShape(12.dp)
+
+                // Rewind / Previous
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .clip(keyShape)
+                        .background(keyBg)
+                        .border(1.dp, keyBorder, keyShape)
+                        .clickable(onClick = onSkipPrevious),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "上一首",
+                        tint = inkPrimary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+
+                // Play / Pause Hero Key
+                Box(
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .height(58.dp)
+                        .clip(keyShape)
+                        .background(accent)
+                        .border(1.dp, accent.copy(alpha = 0.8f), keyShape)
+                        .clickable(onClick = onTogglePlayPause),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "暂停" else "播放",
+                        tint = if (isDarkTheme) Color(0xFF1C1917) else Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+
+                // Fast-Forward / Next
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .clip(keyShape)
+                        .background(keyBg)
+                        .border(1.dp, keyBorder, keyShape)
+                        .clickable(onClick = onSkipNext),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "下一首",
+                        tint = inkPrimary,
+                        modifier = Modifier.size(26.dp),
+                    )
                 }
             }
         }
