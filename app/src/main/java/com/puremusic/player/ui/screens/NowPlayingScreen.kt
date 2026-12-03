@@ -112,6 +112,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -877,9 +878,9 @@ fun NowPlayingScreen(
                                     )
                                     if (showVinylSpectrum) {
                                         val radialLabel = when (spectrumStyle) {
-                                            SpectrumStyle.SILK_RIBBON -> "丝带微胶囊"
+                                            SpectrumStyle.SILK_RIBBON -> "流云丝带"
                                             SpectrumStyle.HARMONIC_STRINGS -> "声波年轮"
-                                            SpectrumStyle.DOT_MATRIX -> "星轨点阵"
+                                            SpectrumStyle.DOT_MATRIX -> "静水光涟"
                                             SpectrumStyle.INK_MOUNTAIN -> "水墨声山"
                                         }
                                         DropdownMenuItem(
@@ -1580,36 +1581,62 @@ private fun InteractivePosterWallHeader(
                 )
             }
 
-            val targetDiscSize = if (showPosterWall) discSize else min(boxMaxWidth * 0.64f, boxMaxHeight * 0.64f)
+            val targetDiscSize = if (showPosterWall) discSize else min(boxMaxWidth * 0.72f, boxMaxHeight * 0.70f)
             val animatedDiscSize by animateDpAsState(
                 targetValue = targetDiscSize,
-                animationSpec = tween(300),
+                animationSpec = tween(320),
                 label = "vinylDiscSize",
             )
             val targetDiscY = if (showPosterWall) {
                 gridHeight - animatedDiscSize * 0.58f
             } else {
-                ((boxMaxHeight - animatedDiscSize) / 2f + 14.dp).coerceAtLeast(36.dp)
+                ((boxMaxHeight - animatedDiscSize) / 2f + 16.dp).coerceAtLeast(38.dp)
             }
             val animatedDiscY by animateDpAsState(
                 targetValue = targetDiscY,
-                animationSpec = tween(320),
+                animationSpec = tween(340),
                 label = "vinylDiscY",
             )
+            val liveBeatEnergy by AudioSpectrumBus.beatEnergy.collectAsState()
+            val beatPulseScale by animateFloatAsState(
+                targetValue = if (!showPosterWall && isPlaying) (1f + liveBeatEnergy.coerceIn(0f, 1f) * 0.016f) else 1f,
+                animationSpec = tween(120),
+                label = "vinylBeatPulse",
+            )
 
-            // Giant glossy LP + optional 4-style Radial Vinyl Spectrum
+            // Gallery spotlight ambient field when poster wall is hidden
+            if (!showPosterWall) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val spotCenter = Offset(size.width / 2f, animatedDiscY.toPx() + animatedDiscSize.toPx() / 2f)
+                    val spotR = size.minDimension * (0.64f + liveBeatEnergy.coerceIn(0f, 1f) * 0.10f)
+                    val spotColor = if (vinylHaloColor != Color.Transparent) vinylHaloColor else accentColor
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to spotColor.copy(alpha = if (isDarkTheme) 0.24f else 0.13f),
+                            0.62f to spotColor.copy(alpha = if (isDarkTheme) 0.08f else 0.04f),
+                            1.0f to Color.Transparent,
+                            center = spotCenter,
+                            radius = spotR.coerceAtLeast(100f),
+                        ),
+                        radius = spotR.coerceAtLeast(100f),
+                        center = spotCenter,
+                    )
+                }
+            }
+
+            // Giant golden-ratio 180g LP + 4-style True-FFT Radial Vinyl Spectrum
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = animatedDiscY),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isDarkTheme || !showPosterWall) {
-                    Canvas(modifier = Modifier.size(animatedDiscSize * 1.24f)) {
+                if (isDarkTheme && showPosterWall) {
+                    Canvas(modifier = Modifier.size(animatedDiscSize * 1.16f)) {
                         drawCircle(
                             brush = Brush.radialGradient(
-                                0.48f to vinylHaloColor.copy(alpha = if (isDarkTheme) 0.24f else 0.14f),
-                                0.80f to vinylHaloColor.copy(alpha = if (isDarkTheme) 0.08f else 0.04f),
+                                0.52f to vinylHaloColor.copy(alpha = 0.24f),
+                                0.80f to vinylHaloColor.copy(alpha = 0.08f),
                                 1.0f to Color.Transparent,
                                 center = center,
                                 radius = size.minDimension / 2f,
@@ -1627,11 +1654,18 @@ private fun InteractivePosterWallHeader(
                         discSize = animatedDiscSize,
                     )
                 }
-                SpinningVinylDisc(
-                    albumArtUri = currentSong.albumArtUri,
-                    rotationProvider = vinylRotationProvider,
-                    discSize = animatedDiscSize,
-                )
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = beatPulseScale
+                        scaleY = beatPulseScale
+                    },
+                ) {
+                    SpinningVinylDisc(
+                        albumArtUri = currentSong.albumArtUri,
+                        rotationProvider = vinylRotationProvider,
+                        discSize = animatedDiscSize,
+                    )
+                }
             }
         }
     }
@@ -3160,6 +3194,25 @@ private fun MinimalistCarModeView(
 }
 
 
+private class WaterRippleState(
+    var age: Float = 0f,
+    val maxAge: Float = 2.6f,
+    val strength: Float = 0.5f,
+    val shimmerStart: Float = 0f,
+    val seed: Float = 0f,
+)
+
+private class InkMoteState(
+    var ang: Float,
+    var r: Float,
+    val vr: Float,
+    val vang: Float,
+    val sizePx: Float,
+    val isAccent: Boolean,
+    var age: Float = 0f,
+    val maxAge: Float = 1.6f,
+)
+
 @Composable
 private fun RadialVinylSpectrumCanvas(
     spectrumStyle: SpectrumStyle,
@@ -3169,187 +3222,424 @@ private fun RadialVinylSpectrumCanvas(
     isDarkTheme: Boolean,
     discSize: androidx.compose.ui.unit.Dp,
 ) {
-    val barCount = 64
-    val smoothed = remember { FloatArray(barCount) { 0.08f } }
-    val peakHold = remember { FloatArray(barCount) { 0.10f } }
+    val barCount = 72
+    val smoothed = remember { FloatArray(barCount) { 0f } }
+    val waterRipples = remember { mutableListOf<WaterRippleState>() }
+    val inkMotes = remember { mutableListOf<InkMoteState>() }
+    var rippleCooldown by remember { mutableFloatStateOf(0f) }
+    var smoothedBeat by remember { mutableFloatStateOf(0f) }
     var phase by remember { mutableFloatStateOf(0f) }
+    var frameTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(isPlaying, spectrumStyle) {
         var lastNanos = 0L
+        var rng = 1337
+        fun nextRand(): Float {
+            rng = (rng * 1103515245 + 12345) and 0x7fffffff
+            return (rng and 0xffff) / 65535f
+        }
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
-                phase += dt * (if (isPlaying) 1.45f else 0.28f)
-                val srcSize = spectrumBands.size.coerceAtLeast(1)
+
+                // Live real-time 256-pt FFT bands & bass-flux beatEnergy directly from AudioSpectrumBus
+                val liveBands = AudioSpectrumBus.bands.value
+                val liveBeat = if (isPlaying) AudioSpectrumBus.beatEnergy.value.coerceIn(0f, 1f) else 0f
+                val beatCoeff = if (liveBeat > smoothedBeat) (dt * 22f).coerceIn(0.18f, 0.65f) else (dt * 5.5f).coerceIn(0.05f, 0.22f)
+                smoothedBeat += (liveBeat - smoothedBeat) * beatCoeff
+
+                phase += dt * (if (isPlaying) (0.45f + smoothedBeat * 0.95f) else 0.06f)
+
+                val halfCount = barCount / 2
+                val srcLen = liveBands.size.coerceAtLeast(1)
                 for (i in 0 until barCount) {
-                    val srcIdx = (i * srcSize) / barCount
+                    val mirrorIdx = if (i < halfCount) i else (barCount - 1 - i)
+                    val normPos = mirrorIdx.toFloat() / (halfCount - 1).coerceAtLeast(1)
+                    val fIdx = (normPos * (srcLen - 1) * 0.88f).coerceIn(0f, (srcLen - 1).toFloat())
+                    val i0 = fIdx.toInt()
+                    val i1 = (i0 + 1).coerceAtMost(srcLen - 1)
+                    val frac = fIdx - i0
+
                     val raw = if (isPlaying) {
-                        val b = spectrumBands.getOrElse(srcIdx) { 0f }.coerceIn(0f, 1f)
-                        val wave = 0.08f + 0.07f * kotlin.math.sin(phase * 2.2f + i * 0.35f)
-                        (b * 0.92f + wave).coerceIn(0.06f, 1f)
+                        val interp = liveBands[i0] * (1f - frac) + liveBands[i1] * frac
+                        (interp * (1.0f + normPos * 0.42f)).coerceIn(0f, 1f)
                     } else {
-                        0.05f
+                        0f
                     }
-                    val coeff = (dt * 12f).coerceIn(0.08f, 0.45f)
+                    val coeff = if (raw > smoothed[i]) (dt * 26f).coerceIn(0.22f, 0.68f) else (dt * 7.5f).coerceIn(0.06f, 0.24f)
                     smoothed[i] = smoothed[i] + (raw - smoothed[i]) * coeff
-                    if (smoothed[i] >= peakHold[i]) {
-                        peakHold[i] = smoothed[i]
-                    } else {
-                        peakHold[i] = (peakHold[i] - dt * 0.38f).coerceAtLeast(smoothed[i])
-                    }
                 }
+
+                // Update Still Water Ripples (静水光涟)
+                if (spectrumStyle == SpectrumStyle.DOT_MATRIX) {
+                    rippleCooldown = (rippleCooldown - dt).coerceAtLeast(0f)
+                    if (isPlaying && rippleCooldown <= 0f && waterRipples.size < 5) {
+                        val strong = smoothedBeat > 0.36f
+                        waterRipples.add(
+                            WaterRippleState(
+                                age = 0f,
+                                maxAge = if (strong) 2.4f else 2.9f,
+                                strength = if (strong) (0.55f + smoothedBeat * 0.45f).coerceAtMost(1f) else 0.38f,
+                                shimmerStart = nextRand() * 6.283185f,
+                                seed = nextRand() * 6.283185f,
+                            ),
+                        )
+                        rippleCooldown = if (strong) 0.52f else 0.85f
+                    }
+                    val itR = waterRipples.iterator()
+                    while (itR.hasNext()) {
+                        val rp = itR.next()
+                        rp.age += dt
+                        if (rp.age >= rp.maxAge) itR.remove()
+                    }
+                } else if (waterRipples.isNotEmpty()) {
+                    waterRipples.clear()
+                }
+
+                // Update Ink Mountain Motes (水墨声山 · 飞白微粒)
+                if (spectrumStyle == SpectrumStyle.INK_MOUNTAIN) {
+                    if (isPlaying && smoothedBeat > 0.52f && inkMotes.size < 10 && nextRand() < 0.28f) {
+                        inkMotes.add(
+                            InkMoteState(
+                                ang = (0.12f + nextRand() * 0.76f) * kotlin.math.PI.toFloat(),
+                                r = 0.35f + nextRand() * 0.28f,
+                                vr = 0.20f + nextRand() * 0.24f,
+                                vang = (nextRand() - 0.5f) * 0.14f,
+                                sizePx = 1.6f + nextRand() * 1.8f,
+                                isAccent = nextRand() < 0.65f,
+                                age = 0f,
+                                maxAge = 1.3f + nextRand() * 0.8f,
+                            ),
+                        )
+                    }
+                    val itM = inkMotes.iterator()
+                    while (itM.hasNext()) {
+                        val m = itM.next()
+                        m.age += dt
+                        if (m.age >= m.maxAge) {
+                            itM.remove()
+                        } else {
+                            m.r += m.vr * dt
+                            m.ang += m.vang * dt
+                        }
+                    }
+                } else if (inkMotes.isNotEmpty()) {
+                    inkMotes.clear()
+                }
+
+                frameTick++
             }
         }
     }
 
-    val primaryInk = if (isDarkTheme) Color(0xFFE6DEC8) else Color(0xFF2B2927)
-    val mutedInk = if (isDarkTheme) Color(0xFF8C857B) else Color(0xFF7B746B)
-    val vermilionAccent = if (isDarkTheme) accentColor else Color(0xFFA93226)
+    val primaryInk = if (isDarkTheme) Color(0xFFECE4D6) else Color(0xFF24211E)
+    val softInk = if (isDarkTheme) Color(0xFF9A9286) else Color(0xFF847C72)
+    val poeticAccent = if (isDarkTheme) accentColor else Color(0xFFA93226)
 
-    Canvas(modifier = Modifier.size(discSize * 1.44f)) {
+    Canvas(modifier = Modifier.size(discSize * 1.46f)) {
+        val tickRead = frameTick
+        if (tickRead < 0) return@Canvas
+
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val baseR = (discSize.toPx() / 2f) + 6.dp.toPx()
-        val maxSpan = (size.minDimension / 2f - baseR - 4.dp.toPx()).coerceAtLeast(14.dp.toPx())
+        val discR = discSize.toPx() / 2f
+        val baseR = discR + 6.dp.toPx()
+        val maxSpan = ((size.minDimension / 2f) - baseR - 8.dp.toPx()).coerceAtLeast(20.dp.toPx())
         val p = phase
+        val beat = smoothedBeat
+
+        // Whisper-soft rim glow
+        val auraR = discR + maxSpan * (0.65f + beat * 0.25f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.55f to poeticAccent.copy(alpha = (if (isDarkTheme) 0.11f else 0.055f) + beat * 0.08f),
+                1.0f to Color.Transparent,
+                center = Offset(cx, cy),
+                radius = auraR.coerceAtLeast(discR + 8f),
+            ),
+            radius = auraR.coerceAtLeast(discR + 8f),
+            center = Offset(cx, cy),
+        )
 
         when (spectrumStyle) {
             SpectrumStyle.SILK_RIBBON -> {
-                val strokeW = 2.6.dp.toPx()
-                for (i in 0 until barCount) {
-                    val ang = (i.toFloat() / barCount) * (2.0 * kotlin.math.PI) - kotlin.math.PI / 2.0
-                    val lv = smoothed[i]
-                    val len = 4.dp.toPx() + lv * maxSpan * 0.86f
-                    val cosA = kotlin.math.cos(ang).toFloat()
-                    val sinA = kotlin.math.sin(ang).toFloat()
-                    val r0 = baseR + 2.dp.toPx()
-                    val r1 = r0 + len
-                    val isPeak = lv > 0.46f
-                    drawLine(
-                        color = if (isPeak) vermilionAccent.copy(alpha = 0.84f) else mutedInk.copy(alpha = 0.62f),
-                        start = Offset(cx + cosA * r0, cy + sinA * r0),
-                        end = Offset(cx + cosA * r1, cy + sinA * r1),
-                        strokeWidth = strokeW,
-                        cap = StrokeCap.Round,
+                // 1. 流云丝带 · 双层半透变宽绸带（两端收尖留白 + 极细外缘丝光）
+                val segs = 76
+                val ribbonSpecs = arrayOf(
+                    // (arcFrac, startOff, dir, speed, baseOffDp, maxWDp, bStart, bEnd, isAccent)
+                    floatArrayOf(0.60f, -0.35f,  1f, 0.14f, 5f, 17f,  0f, 24f, 0f),
+                    floatArrayOf(0.52f,  2.25f, -1f, 0.19f, 8f, 11f, 16f, 48f, 1f),
+                )
+                for (rIdx in ribbonSpecs.indices) {
+                    val cfg = ribbonSpecs[rIdx]
+                    val totalRad = cfg[0] * (2.0 * kotlin.math.PI)
+                    val rot0 = cfg[1].toDouble() + p * cfg[3] * cfg[2]
+                    val bStart = cfg[6].toInt()
+                    val bSpan = (cfg[7] - cfg[6]).toInt().coerceAtLeast(1)
+                    val col = if (cfg[8] > 0.5f) poeticAccent else primaryInk
+                    val fillA = if (cfg[8] > 0.5f) (if (isDarkTheme) 0.30f else 0.22f) else (if (isDarkTheme) 0.24f else 0.16f)
+                    val edgeA = if (cfg[8] > 0.5f) (if (isDarkTheme) 0.68f else 0.52f) else (if (isDarkTheme) 0.48f else 0.34f)
+
+                    val innerPts = Array(segs + 1) { Offset.Zero }
+                    val outerPts = Array(segs + 1) { Offset.Zero }
+                    for (s in 0..segs) {
+                        val u = s.toFloat() / segs
+                        val taper = kotlin.math.sin(u * kotlin.math.PI).toFloat().coerceAtLeast(0f)
+                        val taperPow = taper * kotlin.math.sqrt(taper.coerceAtLeast(0f))
+                        val ang = rot0 + u * totalRad
+                        val bIdx = (bStart + (u * bSpan).toInt()) % barCount
+                        val localE = smoothed[(bIdx - 1 + barCount) % barCount] * 0.25f + smoothed[bIdx] * 0.50f + smoothed[(bIdx + 1) % barCount] * 0.25f
+                        val windWave = kotlin.math.sin(u * kotlin.math.PI * 3.0 + p * 1.45 * cfg[2] + rIdx * 1.7).toFloat()
+                        val floatDist = cfg[4].dp.toPx() + (0.28f + localE * 0.72f) * (maxSpan * 0.48f) * (0.62f + 0.38f * windWave) * taperPow
+                        val ribbonW = (2.dp.toPx() + localE * cfg[5].dp.toPx() + beat * 4.dp.toPx()) * taperPow *
+                            (0.65f + 0.35f * kotlin.math.cos(u * kotlin.math.PI * 2.0 - p * 1.1).toFloat())
+
+                        val rIn = discR + 3.dp.toPx() + floatDist
+                        val rOut = rIn + ribbonW
+                        val cosA = kotlin.math.cos(ang).toFloat()
+                        val sinA = kotlin.math.sin(ang).toFloat()
+                        innerPts[s] = Offset(cx + cosA * rIn, cy + sinA * rIn)
+                        outerPts[s] = Offset(cx + cosA * rOut, cy + sinA * rOut)
+                    }
+
+                    val path = Path()
+                    path.moveTo(outerPts[0].x, outerPts[0].y)
+                    for (s in 1..segs) {
+                        val prev = outerPts[s - 1]
+                        val curr = outerPts[s]
+                        path.quadraticTo(prev.x, prev.y, (prev.x + curr.x) / 2f, (prev.y + curr.y) / 2f)
+                    }
+                    path.lineTo(outerPts[segs].x, outerPts[segs].y)
+                    for (s in segs downTo 1) {
+                        val prev = innerPts[s]
+                        val curr = innerPts[s - 1]
+                        path.quadraticTo(prev.x, prev.y, (prev.x + curr.x) / 2f, (prev.y + curr.y) / 2f)
+                    }
+                    path.close()
+
+                    drawPath(
+                        path = path,
+                        brush = Brush.radialGradient(
+                            0.0f to col.copy(alpha = fillA * 0.35f),
+                            0.55f to col.copy(alpha = (fillA * (0.85f + beat * 0.35f)).coerceAtMost(0.65f)),
+                            1.0f to col.copy(alpha = fillA * 0.15f),
+                            center = Offset(cx, cy),
+                            radius = (discR + maxSpan).coerceAtLeast(discR + 10f),
+                        ),
                     )
+
+                    // Hair-thin luminous silk selvedge along outer rim
+                    for (s in 1..segs) {
+                        val u = s.toFloat() / segs
+                        val tap = kotlin.math.sin(u * kotlin.math.PI).toFloat().coerceAtLeast(0f)
+                        drawLine(
+                            color = col.copy(alpha = (edgeA * tap).coerceIn(0f, 0.9f)),
+                            start = outerPts[s - 1],
+                            end = outerPts[s],
+                            strokeWidth = (0.75.dp.toPx() * (0.4f + 0.6f * tap)),
+                            cap = StrokeCap.Round,
+                        )
+                    }
                 }
             }
 
             SpectrumStyle.HARMONIC_STRINGS -> {
-                val samples = 72
-                for (ring in 0 until 3) {
-                    val path = Path()
-                    val ringOffset = ring * 3.5.dp.toPx()
-                    val freqMul = 2 + ring
-                    val dir = if (ring % 2 == 0) 1f else -1f
-                    for (s in 0..samples) {
-                        val t = s.toFloat() / samples
-                        val ang = t * (2.0 * kotlin.math.PI)
-                        val bandIdx = ((t * barCount).toInt()) % barCount
-                        val energy = smoothed[bandIdx]
-                        val harmonic = kotlin.math.sin(ang * freqMul + p * 1.8 * dir + ring * 1.4).toFloat()
-                        val r = baseR + 6.dp.toPx() + ringOffset + (0.35f + energy * 0.65f) * (maxSpan * 0.48f) * (0.55f + 0.45f * harmonic)
-                        val px = cx + kotlin.math.cos(ang).toFloat() * r
-                        val py = cy + kotlin.math.sin(ang).toFloat() * r
-                        if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                // 2. 声波年轮 · 发丝级断墨弧环（两端自然淡出留白）
+                val segs = 96
+                val ringCfgs = arrayOf(
+                    // (bStartFrac, bEndFrac, offDp, strokeDp, arcSpan, startOff, alpha, colIdx, dir)
+                    floatArrayOf(0.00f, 0.25f, 4f,  0.80f, 0.76f, 0.15f, 0.58f, 0f,  1f),
+                    floatArrayOf(0.22f, 0.58f, 8f,  0.72f, 0.68f, 2.35f, 0.76f, 1f, -1f),
+                    floatArrayOf(0.55f, 0.92f, 12f, 0.58f, 0.58f, 4.20f, 0.36f, 2f,  1f),
+                )
+                for (ring in ringCfgs.indices) {
+                    val cfg = ringCfgs[ring]
+                    val sB = (cfg[0] * (barCount / 2)).toInt()
+                    val eB = (cfg[1] * (barCount / 2)).toInt().coerceAtLeast(sB + 1)
+                    var sum = 0f
+                    for (k in sB until eB) sum += smoothed[k]
+                    val bandAvg = (sum / (eB - sB)).coerceIn(0f, 1f)
+
+                    val totalRad = cfg[4] * (2.0 * kotlin.math.PI)
+                    val baseRot = cfg[5].toDouble() + p * (0.10 + ring * 0.035) * cfg[8]
+                    val col = when (cfg[7].toInt()) {
+                        1 -> poeticAccent
+                        2 -> softInk
+                        else -> primaryInk
                     }
-                    path.close()
-                    val ringColor = when (ring) {
-                        1 -> vermilionAccent.copy(alpha = 0.72f)
-                        0 -> primaryInk.copy(alpha = 0.58f)
-                        else -> mutedInk.copy(alpha = 0.42f)
+
+                    var prevPt: Offset? = null
+                    for (s in 0..segs) {
+                        val u = s.toFloat() / segs
+                        val taperAlpha = kotlin.math.sin(u * kotlin.math.PI).toFloat().coerceAtLeast(0f)
+                        val ang = baseRot + u * totalRad
+                        val normAng = (((ang % (2.0 * kotlin.math.PI)) + 2.0 * kotlin.math.PI) % (2.0 * kotlin.math.PI)) / (2.0 * kotlin.math.PI)
+                        val bIdx = (normAng * barCount).toInt().coerceIn(0, barCount - 1)
+                        val localE = smoothed[bIdx]
+                        val wave = kotlin.math.sin(ang * (2 + ring) + p * (0.95 + ring * 0.25) * cfg[8]).toFloat()
+                        val disp = (bandAvg * 0.42f + localE * 0.58f) * (maxSpan * 0.52f) * (0.62f + 0.38f * wave) * (0.35f + 0.65f * taperAlpha)
+                        val r = baseR + cfg[2].dp.toPx() + disp
+                        val pt = Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
+                        if (prevPt != null) {
+                            drawLine(
+                                color = col.copy(alpha = (cfg[6] * taperAlpha * (0.45f + bandAvg * 0.55f)).coerceIn(0f, 0.92f)),
+                                start = prevPt,
+                                end = pt,
+                                strokeWidth = cfg[3].dp.toPx() * (0.55f + 0.45f * taperAlpha),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        prevPt = pt
                     }
-                    drawPath(
-                        path = path,
-                        color = ringColor,
-                        style = Stroke(width = if (ring == 0) 1.4.dp.toPx() else 1.05.dp.toPx()),
-                    )
                 }
             }
 
             SpectrumStyle.DOT_MATRIX -> {
-                val cols = 48
-                val maxRows = 4
-                val dotR = 1.6.dp.toPx()
-                val rowStep = (maxSpan * 0.22f).coerceAtLeast(4.5.dp.toPx())
-                for (i in 0 until cols) {
-                    val ang = (i.toFloat() / cols) * (2.0 * kotlin.math.PI) - kotlin.math.PI / 2.0
-                    val cosA = kotlin.math.cos(ang).toFloat()
-                    val sinA = kotlin.math.sin(ang).toFloat()
-                    val bandIdx = (i * barCount) / cols
-                    val lv = smoothed[bandIdx]
-                    val activeRows = (lv * maxRows).toInt().coerceIn(1, maxRows)
-                    for (r in 0 until activeRows) {
-                        val rad = baseR + 4.dp.toPx() + r * rowStep
-                        val alpha = (0.72f - r * 0.14f).coerceAtLeast(0.22f)
-                        drawCircle(
-                            color = primaryInk.copy(alpha = alpha),
-                            radius = dotR,
-                            center = Offset(cx + cosA * rad, cy + sinA * rad),
-                        )
+                // 3. 静水光涟 · 空灵液态扩散水波 + 65° 暮光微澜
+                val waterInk = if (isDarkTheme) Color(0xFFE2DED6) else Color(0xFF383430)
+                val waterMist = if (isDarkTheme) Color(0xFF8E8A84) else Color(0xFF948C82)
+
+                // Subtle rim meniscus
+                drawCircle(
+                    color = waterInk.copy(alpha = (if (isDarkTheme) 0.22f else 0.14f) + beat * 0.14f),
+                    radius = discR + 2.dp.toPx() + beat * 2.dp.toPx(),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 0.75.dp.toPx()),
+                )
+
+                val segs = 72
+                val rippleSpan = (size.minDimension / 2f - discR - 6.dp.toPx()).coerceAtLeast(24.dp.toPx())
+                for (rp in waterRipples) {
+                    val prog = (rp.age / rp.maxAge).coerceIn(0f, 1f)
+                    val ease = 1f - kotlin.math.pow((1f - prog).toDouble(), 2.35).toFloat()
+                    val baseRingR = discR + 3.dp.toPx() + ease * rippleSpan
+                    val fade = kotlin.math.sin((prog * 5.5f).coerceAtMost(1f) * (kotlin.math.PI / 2.0)).toFloat() *
+                        kotlin.math.pow((1f - prog).toDouble(), 1.55).toFloat()
+
+                    val pts = Array(segs) { s ->
+                        val t = s.toFloat() / segs
+                        val ang = t * (2.0 * kotlin.math.PI)
+                        val bIdx = (t * barCount).toInt().coerceIn(0, barCount - 1)
+                        val fluid = smoothed[bIdx] * 2.2.dp.toPx() * (1f - prog * 0.6f) +
+                            kotlin.math.sin(ang * 3.0 + rp.seed + p * 0.9).toFloat() * (0.8.dp.toPx() * (1f - prog))
+                        val r = baseRingR + fluid
+                        Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
                     }
-                    val pkRow = (peakHold[bandIdx] * maxRows).coerceIn(1f, maxRows.toFloat())
-                    val pkRad = baseR + 4.dp.toPx() + pkRow * rowStep
-                    drawCircle(
-                        color = vermilionAccent.copy(alpha = 0.82f),
-                        radius = dotR * 1.15f,
-                        center = Offset(cx + cosA * pkRad, cy + sinA * pkRad),
+                    val path = Path()
+                    val firstMid = Offset((pts[segs - 1].x + pts[0].x) / 2f, (pts[segs - 1].y + pts[0].y) / 2f)
+                    path.moveTo(firstMid.x, firstMid.y)
+                    for (s in 0 until segs) {
+                        val c = pts[s]
+                        val n = pts[(s + 1) % segs]
+                        path.quadraticTo(c.x, c.y, (c.x + n.x) / 2f, (c.y + n.y) / 2f)
+                    }
+                    path.close()
+
+                    // Soft reflection halo + crisp primary meniscus
+                    drawPath(
+                        path = path,
+                        color = waterMist.copy(alpha = ((if (isDarkTheme) 0.14f else 0.10f) * fade * rp.strength).coerceIn(0f, 0.4f)),
+                        style = Stroke(width = 2.4.dp.toPx() * (1f - prog * 0.35f)),
                     )
+                    drawPath(
+                        path = path,
+                        color = waterInk.copy(alpha = ((if (isDarkTheme) 0.42f else 0.32f) * fade * rp.strength).coerceIn(0f, 0.7f)),
+                        style = Stroke(width = 0.75.dp.toPx() * (1f - prog * 0.35f)),
+                    )
+
+                    // 65-degree warm sunset shimmer arc (暮光微澜)
+                    val gSegs = 18
+                    val glintStart = rp.shimmerStart.toDouble() + prog * 0.45
+                    val glintSpan = 1.15
+                    var prevG: Offset? = null
+                    for (g in 0..gSegs) {
+                        val u = g.toFloat() / gSegs
+                        val tap = kotlin.math.sin(u * kotlin.math.PI).toFloat().coerceAtLeast(0f)
+                        val ang = glintStart + u * glintSpan
+                        val normAng = (((ang % (2.0 * kotlin.math.PI)) + 2.0 * kotlin.math.PI) % (2.0 * kotlin.math.PI)) / (2.0 * kotlin.math.PI)
+                        val bIdx = (normAng * barCount).toInt().coerceIn(0, barCount - 1)
+                        val fluid = smoothed[bIdx] * 2.2.dp.toPx() * (1f - prog * 0.6f) +
+                            kotlin.math.sin(ang * 3.0 + rp.seed + p * 0.9).toFloat() * (0.8.dp.toPx() * (1f - prog))
+                        val r = baseRingR + fluid
+                        val pt = Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
+                        if (prevG != null) {
+                            drawLine(
+                                color = poeticAccent.copy(alpha = (0.58f * fade * tap * rp.strength).coerceIn(0f, 0.85f)),
+                                start = prevG,
+                                end = pt,
+                                strokeWidth = 0.95.dp.toPx() * tap,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        prevG = pt
+                    }
                 }
             }
 
             SpectrumStyle.INK_MOUNTAIN -> {
-                val samples = 64
+                // 4. 水墨声山 · 顶部大幅留白 + 三层淡墨山岚 + 朱砂飞白微粒
+                val samples = 76
+                val scales = floatArrayOf(0.92f, 0.68f, 0.44f)
                 for (layer in 0 until 3) {
-                    val path = Path()
-                    val scale = 1.0f - layer * 0.22f
-                    val rotShift = p * (0.18f + layer * 0.08f) * (if (layer == 1) -1f else 1f)
+                    val sc = scales[layer]
                     val pts = Array(samples) { s ->
                         val t = s.toFloat() / samples
-                        val ang = t * (2.0 * kotlin.math.PI) + rotShift
-                        val b0 = smoothed[(s + layer * 7) % barCount]
-                        val b1 = smoothed[(s + layer * 7 + 1) % barCount]
-                        val smoothE = (b0 + b1) * 0.5f
-                        val ridge = kotlin.math.abs(kotlin.math.sin(ang * (3 + layer) + p * 0.7)).toFloat()
-                        val r = baseR + (4.dp.toPx() + (smoothE * 0.78f + ridge * 0.22f) * maxSpan * 0.92f) * scale
-                        Offset(
-                            cx + kotlin.math.cos(ang).toFloat() * r,
-                            cy + kotlin.math.sin(ang).toFloat() * r,
-                        )
+                        val ang = t * (2.0 * kotlin.math.PI)
+                        val rawMask = ((kotlin.math.sin(ang).toFloat() + 0.92f) / 1.92f).coerceIn(0f, 1f)
+                        val topOpenMask = kotlin.math.pow(rawMask.toDouble(), 1.65).toFloat()
+                        val bIdx = (t * barCount).toInt().coerceIn(0, barCount - 1)
+                        val localFft = smoothed[(bIdx - 1 + barCount) % barCount] * 0.25f + smoothed[bIdx] * 0.50f + smoothed[(bIdx + 1) % barCount] * 0.25f
+                        val ridge = 0.55f + 0.45f * kotlin.math.sin(ang * (3 + layer * 2) + p * (0.18 + layer * 0.06) * (if (layer == 1) -1.0 else 1.0)).toFloat()
+                        val h = ((localFft * 0.92f + beat * 0.14f) * maxSpan * 0.98f * ridge) * sc * topOpenMask
+                        val r = baseR - 2.dp.toPx() + h
+                        Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
                     }
+                    val path = Path()
                     val firstMid = Offset((pts[samples - 1].x + pts[0].x) / 2f, (pts[samples - 1].y + pts[0].y) / 2f)
                     path.moveTo(firstMid.x, firstMid.y)
                     for (s in 0 until samples) {
-                        val curr = pts[s]
-                        val next = pts[(s + 1) % samples]
-                        val mid = Offset((curr.x + next.x) / 2f, (curr.y + next.y) / 2f)
-                        path.quadraticTo(curr.x, curr.y, mid.x, mid.y)
+                        val c = pts[s]
+                        val n = pts[(s + 1) % samples]
+                        path.quadraticTo(c.x, c.y, (c.x + n.x) / 2f, (c.y + n.y) / 2f)
                     }
                     path.close()
 
-                    val fillAlpha = when (layer) {
-                        0 -> if (isDarkTheme) 0.22f else 0.14f
+                    val washR = baseR + maxSpan * sc
+                    val innerA = when (layer) {
+                        0 -> if (isDarkTheme) 0.20f else 0.14f
                         1 -> if (isDarkTheme) 0.30f else 0.22f
-                        else -> if (isDarkTheme) 0.42f else 0.32f
+                        else -> if (isDarkTheme) 0.42f else 0.30f
                     }
                     drawPath(
                         path = path,
-                        color = primaryInk.copy(alpha = fillAlpha),
+                        brush = Brush.radialGradient(
+                            0.45f to primaryInk.copy(alpha = innerA),
+                            0.82f to softInk.copy(alpha = innerA * 0.38f),
+                            1.0f to Color.Transparent,
+                            center = Offset(cx, cy),
+                            radius = washR.coerceAtLeast(baseR + 8f),
+                        ),
                     )
-                    if (layer == 0) {
+                    if (layer == 1) {
                         drawPath(
                             path = path,
-                            color = primaryInk.copy(alpha = 0.48f),
-                            style = Stroke(width = 1.1.dp.toPx()),
-                        )
-                    } else if (layer == 1) {
-                        drawPath(
-                            path = path,
-                            color = vermilionAccent.copy(alpha = 0.36f),
-                            style = Stroke(width = 0.9.dp.toPx()),
+                            color = poeticAccent.copy(alpha = (0.28f + beat * 0.28f).coerceIn(0f, 0.72f)),
+                            style = Stroke(width = 0.85.dp.toPx()),
                         )
                     }
+                }
+
+                // Sparse poetic vermilion & ink motes drifting softly from lower mountain ridges
+                for (m in inkMotes) {
+                    val mp = (m.age / m.maxAge).coerceIn(0f, 1f)
+                    val a = (kotlin.math.sin(mp * kotlin.math.PI).toFloat() * 0.78f).coerceIn(0f, 0.85f)
+                    val rr = baseR + m.r * maxSpan
+                    drawCircle(
+                        color = (if (m.isAccent) poeticAccent else primaryInk).copy(alpha = a),
+                        radius = (m.sizePx * (1f - mp * 0.3f)).dp.toPx() * 0.65f,
+                        center = Offset(cx + kotlin.math.cos(m.ang.toDouble()).toFloat() * rr, cy + kotlin.math.sin(m.ang.toDouble()).toFloat() * rr),
+                    )
                 }
             }
         }
