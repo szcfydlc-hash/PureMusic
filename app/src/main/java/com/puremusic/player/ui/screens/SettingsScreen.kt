@@ -1511,7 +1511,7 @@ fun SettingsScreen(
                 SettingsActionIconRow(
                     icon = Icons.Rounded.Equalizer,
                     label = "音频均衡器",
-                    subtitle = "复古 Hi-Fi 5 段竖推调校与预设",
+                    subtitle = "10 段 64-bit 浮点参量均衡器与声学预设",
                     outlineColor = outlineColor,
                     onClick = onOpenEqualizer,
                 )

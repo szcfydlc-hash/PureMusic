@@ -141,6 +141,7 @@ import com.puremusic.player.data.model.Song
 import com.puremusic.player.data.model.SortOrder
 import com.puremusic.player.ui.components.AlbumArtwork
 import com.puremusic.player.ui.components.AlphabetFastScroller
+import com.puremusic.player.ui.components.pinyinInitialFor
 import com.puremusic.player.ui.components.SongRowItem
 import com.puremusic.player.ui.components.formatCountdown
 import com.puremusic.player.ui.components.liquidGlass
@@ -1440,14 +1441,10 @@ private fun SongsTabContent(
                     }
                 }
             }
-            if (songs.size >= 20) {
+            if (songs.size >= 12) {
                 AlphabetFastScroller(
                     onSelectLetter = { letter ->
-                        val targetIdx = if (letter == "#") {
-                            songs.indexOfFirst { s -> s.title.firstOrNull()?.uppercaseChar()?.isLetter() != true }
-                        } else {
-                            songs.indexOfFirst { s -> s.title.trimStart().uppercase().startsWith(letter) }
-                        }
+                        val targetIdx = songs.indexOfFirst { s -> pinyinInitialFor(s.title) == letter }
                         if (targetIdx >= 0) {
                             scope.launch { gridState.scrollToItem(targetIdx) }
                         }
@@ -1634,14 +1631,10 @@ private fun SongsTabContent(
                 }
             }
 
-            if (songs.size >= 20) {
+            if (songs.size >= 12) {
                 AlphabetFastScroller(
                     onSelectLetter = { letter ->
-                        val targetIdx = if (letter == "#") {
-                            songs.indexOfFirst { s -> s.title.firstOrNull()?.uppercaseChar()?.isLetter() != true }
-                        } else {
-                            songs.indexOfFirst { s -> s.title.trimStart().uppercase().startsWith(letter) }
-                        }
+                        val targetIdx = songs.indexOfFirst { s -> pinyinInitialFor(s.title) == letter }
                         if (targetIdx >= 0) {
                             scope.launch { listState.scrollToItem(targetIdx) }
                         }

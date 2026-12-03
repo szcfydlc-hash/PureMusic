@@ -12,6 +12,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -134,8 +136,28 @@ import com.puremusic.player.ui.theme.PureMusicTheme
 import com.puremusic.player.ui.theme.resolveLyricFontFamily
 
 class MainActivity : ComponentActivity() {
+    private val pendingExternalAudioUri = mutableStateOf<Uri?>(null)
+
+    private fun extractExternalAudioUri(intent: Intent?): Uri? {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            return intent.data
+        }
+        return null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractExternalAudioUri(intent)?.let { uri ->
+            pendingExternalAudioUri.value = uri
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractExternalAudioUri(intent)?.let { uri ->
+            pendingExternalAudioUri.value = uri
+        }
         // Global Coil 25% memory cache + 120MB disk thumbnail cache for 120Hz scrolling
         Coil.setImageLoader {
             ImageLoader.Builder(applicationContext)
@@ -159,7 +181,10 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         setContent {
-            PureMusicApp()
+            PureMusicApp(
+                externalAudioUri = pendingExternalAudioUri.value,
+                onExternalAudioConsumed = { pendingExternalAudioUri.value = null },
+            )
         }
     }
 
@@ -178,6 +203,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PureMusicApp(
     viewModel: MusicViewModel = viewModel(),
+    externalAudioUri: Uri? = null,
+    onExternalAudioConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val playerTheme by viewModel.playerTheme.collectAsStateWithLifecycle()
@@ -390,6 +417,12 @@ private fun PureMusicApp(
         showSplash = false
     }
     var showNowPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(externalAudioUri) {
+        val uri = externalAudioUri ?: return@LaunchedEffect
+        viewModel.playExternalAudioUri(uri)
+        showNowPlaying = true
+        onExternalAudioConsumed()
+    }
         var showEqualizer by remember { mutableStateOf(false) }
     var showRepeatCountDialog by remember { mutableStateOf(false) }
         var showSleepTimer by remember { mutableStateOf(false) }

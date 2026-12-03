@@ -50,6 +50,8 @@ import com.puremusic.player.data.model.SortOrder
 import com.puremusic.player.data.repository.LyricsRepository
 import com.puremusic.player.data.repository.MusicRepository
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.media.MediaMetadataRetriever
 import com.puremusic.player.data.repository.OnlineCoverCandidate
 import com.puremusic.player.data.repository.OnlineLyricCandidate
 import com.puremusic.player.data.repository.OnlineMetadataRepository
@@ -83,6 +85,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    private var pendingExternalUri: Uri? = null
     private var positionTickerJob: Job? = null
     private var lyricsJob: Job? = null
     private var lastLoadedLyricsSongId: Long? = null
@@ -652,7 +655,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     controller.addListener(playerListener)
                     controller.setPlaybackSpeed(playbackSpeed.value)
                     syncPlayerSnapshot()
-                    tryRestorePlaybackSnapshot()
+                    val extUri = pendingExternalUri
+                    if (extUri != null) {
+                        pendingExternalUri = null
+                        playExternalAudioUri(extUri)
+                    } else {
+                        tryRestorePlaybackSnapshot()
+                    }
                     if (controller.isPlaying) startPositionTicker()
                 }
             },
@@ -725,6 +734,64 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun playExternalAudioUri(uri: Uri) {
+        if (mediaController == null) {
+            pendingExternalUri = uri
+            return
+        }
+        viewModelScope.launch {
+            val existing = allSongs.value
+            val matchIdx = existing.indexOfFirst { it.contentUri == uri }
+            if (matchIdx >= 0) {
+                playSongs(existing, matchIdx, shuffle = false)
+                return@launch
+            }
+            val externalSong = withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "外部音频"
+                runCatching {
+                    app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                c.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                            }
+                        }
+                    }
+                }
+                val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "外部音频" }
+                var title = fallbackTitle
+                var artist = "外部音频"
+                var album = "本地文件"
+                var durationMs = 0L
+                val mmr = MediaMetadataRetriever()
+                runCatching {
+                    mmr.setDataSource(app, uri)
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }?.let { title = it }
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }?.let { artist = it }
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }?.let { album = it }
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { durationMs = it }
+                }
+                runCatching { mmr.release() }
+                Song(
+                    id = -kotlin.math.abs(uri.toString().hashCode().toLong()).coerceAtLeast(1L),
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    albumId = -1L,
+                    durationMs = durationMs,
+                    contentUri = uri,
+                    albumArtUri = Uri.EMPTY,
+                    folderName = "外部打开",
+                    folderPath = "",
+                    filePath = uri.path.orEmpty(),
+                    dateAddedSec = System.currentTimeMillis() / 1000L,
+                )
+            }
+            playSongs(listOf(externalSong), 0, shuffle = false)
+        }
     }
 
     fun playSongs(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean? = null) {
