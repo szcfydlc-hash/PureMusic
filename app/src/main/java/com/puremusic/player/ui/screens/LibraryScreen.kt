@@ -245,6 +245,7 @@ fun LibraryScreen(
 ) {
     var selectedSubTab by remember { mutableStateOf(LibrarySubTab.SONGS) }
     var selectedGenre by remember { mutableStateOf<String?>(null) }
+    var genreBarExpanded by remember { mutableStateOf(false) }
     val availableGenres = remember(songs) {
         val minCount = if (songs.size >= 20) 2 else 1
         songs
@@ -670,7 +671,7 @@ fun LibraryScreen(
                         }
 
                         // Scrollable Genre Filter Pills (流派标签) on Songs sub-tab when genres exist
-                        if (selectedSubTab == LibrarySubTab.SONGS && !isLoading && availableGenres.isNotEmpty()) {
+                        if (selectedSubTab == LibrarySubTab.SONGS && !isLoading && availableGenres.isNotEmpty() && (genreBarExpanded || effectiveSelectedGenre != null)) {
                             LazyRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -838,8 +839,42 @@ fun LibraryScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            if (availableGenres.isNotEmpty()) {
+                                val genreChipShape = RoundedCornerShape(14.dp)
+                                val activeGenreFilter = genreBarExpanded || effectiveSelectedGenre != null
+                                Box(
+                                    modifier = Modifier
+                                        .clip(genreChipShape)
+                                        .background(
+                                            if (activeGenreFilter) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        )
+                                        .border(
+                                            0.75.dp,
+                                            if (activeGenreFilter) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                            else outlineColor.copy(alpha = 0.65f),
+                                            genreChipShape,
+                                        )
+                                        .clickable {
+                                            if (effectiveSelectedGenre != null && !genreBarExpanded) {
+                                                genreBarExpanded = true
+                                            } else {
+                                                genreBarExpanded = !genreBarExpanded
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = effectiveSelectedGenre ?: "流派",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (activeGenreFilter) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (activeGenreFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     isSelectionMode = true

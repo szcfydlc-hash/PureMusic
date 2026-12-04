@@ -326,20 +326,22 @@ class PlaylistRepository(private val context: Context) {
         } ?: SortOrder.TITLE
     }
 
-    suspend fun createPlaylist(name: String, initialSongIds: List<Long> = emptyList()) {
+    suspend fun createPlaylist(name: String, initialSongIds: List<Long> = emptyList()): String? {
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) return null
+        val newId = UUID.randomUUID().toString()
         context.pureMusicDataStore.edit { prefs ->
             val current = decodePlaylists(prefs[Keys.PLAYLISTS_JSON].orEmpty()).toMutableList()
             current.add(
                 Playlist(
-                    id = UUID.randomUUID().toString(),
+                    id = newId,
                     name = trimmed,
                     songIds = initialSongIds.distinct(),
                 ),
             )
             prefs[Keys.PLAYLISTS_JSON] = encodePlaylists(current)
         }
+        return newId
     }
 
     suspend fun renamePlaylist(playlistId: String, newName: String) {

@@ -2197,6 +2197,10 @@ fun AiLibraryOrganizerSheet(
     onToggleSuggestion: (Long) -> Unit,
     onApplySuggestions: () -> Unit,
     onGeneratePlaylist: (String) -> Unit,
+    undoableMetaCount: Int = 0,
+    onUndoMetadataApply: () -> Unit = {},
+    lastCreatedPlaylistName: String? = null,
+    onUndoCreatedPlaylist: () -> Unit = {},
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val paperBg = if (isDark) Color(0xFF151413) else Color(0xFFF6F2EA)
@@ -2552,6 +2556,24 @@ fun AiLibraryOrganizerSheet(
                         )
                     }
                 }
+                if (undoableMetaCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(0.85.dp, sealRed.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .clickable { onUndoMetadataApply() }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "↩ 撤销上次编目写入（回退 $undoableMetaCount 首）",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = sealRed,
+                        )
+                    }
+                }
             } else {
                 // Tab 1: Smart Playlist Generator (Vintage Archival Styling)
                 Column(
@@ -2625,6 +2647,24 @@ fun AiLibraryOrganizerSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = if (canGen) Color(0xFFFAF6EE) else inkMuted,
                         )
+                    }
+                    if (!lastCreatedPlaylistName.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(0.85.dp, sealRed.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .clickable { onUndoCreatedPlaylist() }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "↩ 撤销刚创建的歌单「$lastCreatedPlaylistName」",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = sealRed,
+                            )
+                        }
                     }
                 }
             }

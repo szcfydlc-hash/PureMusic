@@ -290,6 +290,7 @@ fun SettingsScreen(
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = canvasBg,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),

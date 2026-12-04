@@ -443,10 +443,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 title = meta.title.ifBlank { s.title },
                 artist = meta.artist.ifBlank { s.artist },
                 album = meta.album.ifBlank { s.album },
-                genre = meta.genre.ifBlank { s.genre },
+                genre = normalizeGenreLabel(meta.genre.ifBlank { s.genre }),
             )
         }
-        return s
+        val normG = normalizeGenreLabel(s.genre)
+        return if (normG != s.genre) s.copy(genre = normG) else s
+    }
+
+    private fun normalizeGenreLabel(raw: String): String {
+        val g = raw.trim()
+        if (g.isBlank()) return ""
+        val low = g.lowercase()
+        return when {
+            low in setOf("ost", "soundtrack", "original soundtrack", "film score", "score", "anime", "tv soundtrack", "原声", "原声带", "影视原声", "电影原声", "游戏原声", "动漫原声") ||
+                "soundtrack" in low || "原声" in low -> "OST"
+            low in setOf("pop", "mandopop", "cantopop", "c-pop", "j-pop", "k-pop", "chinese pop", "华语流行", "流行音乐", "欧美流行", "日韩流行", "流行") -> "流行"
+            low in setOf("rock", "alternative", "indie", "indie rock", "metal", "punk", "hard rock", "摇滚乐", "独立摇滚", "摇滚") -> "摇滚"
+            low in setOf("r&b", "r&b/soul", "soul", "rnb", "neo-soul", "节奏布鲁斯", "灵魂乐") -> "R&B"
+            low in setOf("jazz", "smooth jazz", "bossa nova", "爵士乐", "爵士") -> "爵士"
+            low in setOf("classical", "orchestral", "symphony", "古典音乐", "交响乐", "古典") -> "古典"
+            low in setOf("electronic", "edm", "dance", "house", "techno", "synthpop", "电音", "舞曲", "电子音乐", "电子") -> "电子"
+            low in setOf("folk", "acoustic", "singer/songwriter", "country", "民谣吉他", "乡村", "校园民谣", "民谣") -> "民谣"
+            low in setOf("hip-hop", "hip hop", "hip-hop/rap", "rap", "trap", "嘻哈", "饶舌", "说唱") -> "说唱"
+            low in setOf("instrumental", "new age", "easy listening", "ambient", "piano", "轻音乐", "器乐", "钢琴曲", "纯音乐") -> "纯音乐"
+            low in setOf("古风", "国风", "中国风", "戏腔") -> "古风"
+            else -> g
+        }
     }
 
     // Active songs after applying custom covers + metadata overrides + folder exclusions + short-audio filter + sort
@@ -1462,13 +1484,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _lastAppliedMetaRollback = MutableStateFlow<Map<Long, SongMetaOverride?>>(emptyMap())
+    val lastAppliedMetaRollbackCount: StateFlow<Int> = _lastAppliedMetaRollback
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    private val _lastCreatedAiPlaylist = MutableStateFlow<Pair<String, String>?>(null)
+    val lastCreatedAiPlaylist: StateFlow<Pair<String, String>?> = _lastCreatedAiPlaylist.asStateFlow()
+
     fun applySelectedAiSuggestions() {
         val selectedList = _aiSuggestions.value.filter { it.selected }
         if (selectedList.isEmpty()) return
         val byId = allSongs.value.associateBy { it.id }
+        val prevOverrides = _metaOverrides.value
         viewModelScope.launch {
+            val rollbackSnapshot = LinkedHashMap<Long, SongMetaOverride?>()
             for (item in selectedList) {
                 val orig = byId[item.songId] ?: continue
+                rollbackSnapshot[item.songId] = prevOverrides[item.songId]
                 val ov = SongMetaOverride(
                     title = orig.title,
                     artist = item.suggestedArtist,
@@ -1477,9 +1510,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 onlineMetadataRepository.saveMetaOverride(item.songId, ov)
             }
+            _lastAppliedMetaRollback.value = rollbackSnapshot
             _metaOverrides.value = onlineMetadataRepository.loadAllMetaOverrides()
             _aiSuggestions.value = emptyList()
-            _aiStatusMessage.value = "已应用 ${selectedList.size} 首歌曲整理，随时可在歌曲信息中还原"
+            _aiStatusMessage.value = "已应用 ${selectedList.size} 首歌曲整理，可点击下方一键撤销回退"
+            syncPlayerSnapshot()
+        }
+    }
+
+    fun undoLastAiMetadataApply() {
+        val snapshot = _lastAppliedMetaRollback.value
+        if (snapshot.isEmpty()) return
+        viewModelScope.launch {
+            for ((songId, prevOv) in snapshot) {
+                if (prevOv == null) {
+                    onlineMetadataRepository.clearMetaOverride(songId)
+                } else {
+                    onlineMetadataRepository.saveMetaOverride(songId, prevOv)
+                }
+            }
+            _metaOverrides.value = onlineMetadataRepository.loadAllMetaOverrides()
+            _lastAppliedMetaRollback.value = emptyMap()
+            _aiStatusMessage.value = "已撤销并回退 ${snapshot.size} 首歌曲的原始档案"
             syncPlayerSnapshot()
         }
     }
@@ -1490,15 +1542,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val tSettings = translationSettings.value
         viewModelScope.launch {
             _isAiPlaylistGenerating.value = true
-            _aiStatusMessage.value = "正在根据描述挑选本地曲目..."
+            _aiStatusMessage.value = "正在根据描述精准匹配本地曲目..."
             val res = onlineMetadataRepository.generateAiPlaylistFromPrompt(prompt, songsSnapshot, tSettings)
             res.onSuccess { pl ->
-                playlistRepository.createPlaylist(pl.name, pl.songIds)
-                _aiStatusMessage.value = "已创建歌单「${pl.name}」（共 ${pl.songIds.size} 首）"
+                val createdId = playlistRepository.createPlaylist(pl.name, pl.songIds)
+                if (createdId != null) {
+                    _lastCreatedAiPlaylist.value = createdId to pl.name
+                }
+                _aiStatusMessage.value = "已精准创建歌单「${pl.name}」（共 ${pl.songIds.size} 首）"
             }.onFailure { err ->
                 _aiStatusMessage.value = err.message ?: "生成歌单失败"
             }
             _isAiPlaylistGenerating.value = false
+        }
+    }
+
+    fun undoLastAiPlaylist() {
+        val last = _lastCreatedAiPlaylist.value ?: return
+        viewModelScope.launch {
+            playlistRepository.deletePlaylist(last.first)
+            _lastCreatedAiPlaylist.value = null
+            _aiStatusMessage.value = "已撤销并删除刚创建的歌单「${last.second}」"
         }
     }
 

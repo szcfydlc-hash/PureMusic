@@ -666,64 +666,82 @@ class OnlineMetadataRepository(private val context: Context) {
             val results = mutableListOf<AiMetadataSuggestion>()
             val needOnline = mutableListOf<Song>()
 
-            // Step 1: Instant zero-network local inference across the ENTIRE library (album siblings + artist/keyword rules)
+            // Step 1: Smart filename/folder parsing + zero-network local inference
+            val needOnline = mutableListOf<Song>()
+            val localDrafts = mutableMapOf<Long, AiMetadataSuggestion>()
+
             for (s in candidates) {
-                val inherited = if (s.genre.isBlank()) albumKnownGenre[s.album.trim().lowercase()].orEmpty() else ""
-                val ruleGenre = if (s.genre.isBlank() && inherited.isBlank()) inferGenreByLocalRules(s) else ""
-                val localGenre = inherited.ifBlank { ruleGenre }
-                if (localGenre.isNotBlank()) {
-                    results.add(
-                        AiMetadataSuggestion(
-                            songId = s.id,
-                            originalTitle = s.title,
-                            originalArtist = s.artist,
-                            originalAlbum = s.album,
-                            originalGenre = s.genre,
-                            suggestedArtist = s.artist,
-                            suggestedAlbum = s.album,
-                            suggestedGenre = localGenre,
-                            selected = true,
-                        ),
+                val (parsedTitle, parsedArtist, parsedAlbum) = parseLocalMetadataClues(s)
+                val artistMissing = isMissingTag(s.artist, "未知歌手")
+                val albumMissing = isMissingTag(s.album, "未知专辑")
+
+                val bestArtist = if (artistMissing && parsedArtist.isNotBlank()) parsedArtist else s.artist
+                val bestAlbum = if (albumMissing && parsedAlbum.isNotBlank()) parsedAlbum else s.album
+                val inherited = if (s.genre.isBlank() && !isMissingTag(bestAlbum, "未知专辑")) {
+                    albumKnownGenre[bestAlbum.trim().lowercase()].orEmpty()
+                } else ""
+                val ruleGenre = if (s.genre.isBlank() && inherited.isBlank()) {
+                    inferGenreByLocalRules(s.copy(title = parsedTitle, artist = bestArtist, album = bestAlbum))
+                } else ""
+                val localGenre = s.genre.ifBlank { inherited.ifBlank { ruleGenre } }
+
+                if (bestArtist != s.artist || bestAlbum != s.album || localGenre != s.genre) {
+                    localDrafts[s.id] = AiMetadataSuggestion(
+                        songId = s.id,
+                        originalTitle = s.title,
+                        originalArtist = s.artist,
+                        originalAlbum = s.album,
+                        originalGenre = s.genre,
+                        suggestedArtist = bestArtist,
+                        suggestedAlbum = bestAlbum,
+                        suggestedGenre = localGenre,
+                        selected = true,
                     )
-                } else {
-                    needOnline.add(s)
+                }
+
+                // Always query verified iTunes if genre, album, or artist is STILL missing!
+                val stillMissingMeta = localGenre.isBlank() ||
+                    isMissingTag(bestAlbum, "未知专辑") ||
+                    isMissingTag(bestArtist, "未知歌手")
+                if (stillMissingMeta) {
+                    needOnline.add(s.copy(title = parsedTitle, artist = bestArtist, album = bestAlbum))
                 }
             }
 
-            // Step 2: Concurrent free iTunes Search (CN store first for Chinese metadata, fallback global)
+            // Step 2: Concurrent verified iTunes Search (limit=12 + strict title/artist/duration scoring, zero blind guessing!)
             val onlineBatch = needOnline.shuffled().take(36)
             val onlineResults = coroutineScope {
                 onlineBatch.chunked(6).flatMap { batch ->
                     batch.map { s ->
                         async(Dispatchers.IO) {
                             runCatching {
-                                val q = if (s.artist != "未知歌手") "${s.title} ${s.artist}" else s.title
-                                val encoded = URLEncoder.encode(q, "UTF-8")
-                                var first = JSONObject(
-                                    httpGetText("https://itunes.apple.com/search?term=$encoded&country=CN&lang=zh_cn&entity=song&limit=1"),
-                                ).optJSONArray("results")?.optJSONObject(0)
-                                if (first == null) {
-                                    first = JSONObject(
-                                        httpGetText("https://itunes.apple.com/search?term=$encoded&entity=song&limit=1"),
-                                    ).optJSONArray("results")?.optJSONObject(0)
+                                val orig = candidates.firstOrNull { it.id == s.id } ?: s
+                                val bestMatch = findBestVerifiedItunesMatch(s) ?: return@runCatching null
+                                val rawGenre = bestMatch.optString("primaryGenreName").trim()
+                                val cnGenre = mapEnglishGenreToChinese(rawGenre).ifBlank {
+                                    localDrafts[s.id]?.suggestedGenre.orEmpty().ifBlank { orig.genre }
                                 }
-                                first ?: return@runCatching null
-                                val rawGenre = first.optString("primaryGenreName").trim()
-                                val cnGenre = mapEnglishGenreToChinese(rawGenre).ifBlank { s.genre }
-                                val colName = first.optString("collectionName").trim().ifBlank { s.album }
-                                val artName = first.optString("artistName").trim().ifBlank { s.artist }
-                                val finalAlbum = if (s.album == "未知专辑" || s.album.isBlank()) colName else s.album
-                                val finalArtist = if (s.artist == "未知歌手" || s.artist.isBlank()) artName else s.artist
-                                if (cnGenre != s.genre || finalAlbum != s.album || finalArtist != s.artist) {
+                                val colName = cleanItunesCollectionName(bestMatch.optString("collectionName").trim())
+                                val artName = bestMatch.optString("artistName").trim()
+
+                                val draft = localDrafts[s.id]
+                                val curArtist = draft?.suggestedArtist ?: orig.artist
+                                val curAlbum = draft?.suggestedAlbum ?: orig.album
+
+                                val finalArtist = if (isMissingTag(curArtist, "未知歌手") && artName.isNotBlank()) artName else curArtist
+                                val finalAlbum = if (isMissingTag(curAlbum, "未知专辑") && colName.isNotBlank()) colName else curAlbum
+                                val finalGenre = if (orig.genre.isBlank() && cnGenre.isNotBlank()) cnGenre else (draft?.suggestedGenre ?: orig.genre)
+
+                                if (finalGenre != orig.genre || finalAlbum != orig.album || finalArtist != orig.artist) {
                                     AiMetadataSuggestion(
-                                        songId = s.id,
-                                        originalTitle = s.title,
-                                        originalArtist = s.artist,
-                                        originalAlbum = s.album,
-                                        originalGenre = s.genre,
+                                        songId = orig.id,
+                                        originalTitle = orig.title,
+                                        originalArtist = orig.artist,
+                                        originalAlbum = orig.album,
+                                        originalGenre = orig.genre,
                                         suggestedArtist = finalArtist,
                                         suggestedAlbum = finalAlbum,
-                                        suggestedGenre = cnGenre,
+                                        suggestedGenre = finalGenre,
                                         selected = true,
                                     )
                                 } else null
@@ -732,9 +750,144 @@ class OnlineMetadataRepository(private val context: Context) {
                     }.awaitAll().filterNotNull()
                 }
             }
-            results.addAll(onlineResults)
-            results.distinctBy { it.songId }
+
+            val merged = LinkedHashMap<Long, AiMetadataSuggestion>()
+            localDrafts.values.forEach { merged[it.songId] = it }
+            onlineResults.forEach { merged[it.songId] = it }
+            merged.values.toList()
         }
+    }
+
+    private fun isMissingTag(value: String, placeholder: String): Boolean {
+        val v = value.trim()
+        if (v.isBlank() || v == placeholder) return true
+        val low = v.lowercase()
+        return low in setOf("unknown", "unknown artist", "unknown album", "<unknown>", "未知", "群星", "various artists", "null", "n/a")
+    }
+
+    private fun normalizeForMatch(text: String): String {
+        return text.lowercase()
+            .replace(Regex("""[\(\[（【][^)\]）】]*[\)\]）】]"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}]"""), "")
+            .trim()
+    }
+
+    private fun cleanItunesCollectionName(raw: String): String {
+        return raw
+            .replace(Regex("""\s*-\s*(Single|EP)$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
+
+    private fun parseLocalMetadataClues(song: Song): Triple<String, String, String> {
+        var cleanTitle = song.title.trim()
+            .replace(Regex("""^\d{1,3}[\.\-\s_、]+"""), "")
+            .replace(Regex("""\.(flac|mp3|wav|ape|m4a|ogg|aac|dsf)$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""[\[\(（【]\s*(无损|hi-?res|flac|320k|sq|hq|母带|试音碟|24bit|96khz|48khz)\s*[\]\)）】]""", RegexOption.IGNORE_CASE), "")
+            .trim()
+
+        var parsedArtist = ""
+        if (isMissingTag(song.artist, "未知歌手") && " - " in cleanTitle) {
+            val parts = cleanTitle.split(" - ", limit = 2)
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                parsedArtist = parts[0].trim()
+                cleanTitle = parts[1].trim()
+            }
+        }
+
+        // Extract album clue from parent folder if it looks like "Artist - Album" or a dedicated album folder
+        var parsedAlbum = ""
+        if (isMissingTag(song.album, "未知专辑") && song.folderName.isNotBlank()) {
+            val fn = song.folderName.trim()
+            val genericFolders = setOf("music", "download", "downloads", "audio", "qqmusic", "cloudmusic", "kugou", "kuwo", "音乐", "下载", "本地音乐", "外部打开")
+            if (fn.lowercase() !in genericFolders && fn.length in 2..40) {
+                parsedAlbum = if (" - " in fn) fn.substringAfter(" - ").trim() else fn
+            }
+        }
+        return Triple(cleanTitle.ifBlank { song.title }, parsedArtist, parsedAlbum)
+    }
+
+    private fun findBestVerifiedItunesMatch(song: Song): JSONObject? {
+        val artistKnown = !isMissingTag(song.artist, "未知歌手")
+        val query = if (artistKnown) "${song.title} ${song.artist}" else song.title
+        val encoded = URLEncoder.encode(query, "UTF-8")
+
+        val cnArr = runCatching {
+            JSONObject(
+                httpGetText("https://itunes.apple.com/search?term=$encoded&country=CN&lang=zh_cn&entity=song&limit=12"),
+            ).optJSONArray("results")
+        }.getOrNull()
+
+        val globalArr = if (cnArr == null || cnArr.length() == 0) {
+            runCatching {
+                JSONObject(
+                    httpGetText("https://itunes.apple.com/search?term=$encoded&entity=song&limit=12"),
+                ).optJSONArray("results")
+            }.getOrNull()
+        } else null
+
+        val arr = if (cnArr != null && cnArr.length() > 0) cnArr else globalArr ?: return null
+        val targetTitleNorm = normalizeForMatch(song.title)
+        val targetArtistNorm = if (artistKnown) normalizeForMatch(song.artist) else ""
+        val origTitleLow = song.title.lowercase()
+        val junkWords = listOf("karaoke", "tribute", "instrumental", "remix", "dj版", "伴奏", "铃声", "cover", "8d")
+
+        var bestObj: JSONObject? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val candTitle = item.optString("trackName").trim()
+            val candArtist = item.optString("artistName").trim()
+            val candTitleNorm = normalizeForMatch(candTitle)
+            val candArtistNorm = normalizeForMatch(candArtist)
+            if (candTitleNorm.isBlank()) continue
+
+            var score = 0
+            // 1. Title similarity (mandatory gate)
+            when {
+                candTitleNorm == targetTitleNorm -> score += 55
+                candTitleNorm.contains(targetTitleNorm) || targetTitleNorm.contains(candTitleNorm) -> score += 30
+                else -> continue // Reject completely unrelated song titles immediately
+            }
+
+            // 2. Artist verification (prevents karaoke / cover hijacking)
+            if (artistKnown && targetArtistNorm.isNotBlank()) {
+                when {
+                    candArtistNorm == targetArtistNorm -> score += 50
+                    candArtistNorm.contains(targetArtistNorm) || targetArtistNorm.contains(candArtistNorm) -> score += 32
+                    else -> score -= 45
+                }
+            }
+
+            // 3. Acoustic duration fingerprint check
+            val candDur = item.optLong("trackTimeMillis", 0L)
+            if (song.durationMs > 10_000L && candDur > 10_000L) {
+                val diffMs = kotlin.math.abs(candDur - song.durationMs)
+                score += when {
+                    diffMs <= 6_000L -> 35
+                    diffMs <= 15_000L -> 18
+                    diffMs <= 30_000L -> 5
+                    diffMs >= 50_000L -> -30
+                    else -> 0
+                }
+            }
+
+            // 4. Penalize karaoke / remix / tribute unless user's track itself says so
+            val candLow = "$candTitle ${item.optString("collectionName")}".lowercase()
+            for (jw in junkWords) {
+                if (jw in candLow && jw !in origTitleLow) {
+                    score -= 35
+                    break
+                }
+            }
+
+            if (score > bestScore) {
+                bestScore = score
+                bestObj = item
+            }
+        }
+        // Strict confidence threshold: refuse low-confidence guesses!
+        return if (bestScore >= 45) bestObj else null
     }
 
     suspend fun analyzeLibraryMetadataWithAi(
@@ -743,37 +896,81 @@ class OnlineMetadataRepository(private val context: Context) {
     ): Result<List<AiMetadataSuggestion>> = withContext(Dispatchers.IO) {
         runCatching {
             val candidates = songs.filter {
-                it.genre.isBlank() || it.album == "未知专辑" || it.artist == "未知歌手"
+                it.genre.isBlank() || isMissingTag(it.album, "未知专辑") || isMissingTag(it.artist, "未知歌手")
             }.ifEmpty { songs }
             if (candidates.isEmpty()) return@runCatching emptyList()
             if (settings.customApiKey.isBlank()) {
                 error("请先在「设置 -> 在线翻译接口」选择 DeepSeek 等平台并填写 API Key")
             }
 
-            // Shuffle so repeated scans cover fresh uncategorized tracks instead of sticking to the first 15
+            val allowedGenres = setOf("流行", "摇滚", "R&B", "爵士", "古典", "电子", "民谣", "说唱", "OST", "古风", "纯音乐")
             val aiBatch = candidates.shuffled().take(20)
             val byId = aiBatch.associateBy { it.id }
-            val results = mutableListOf<AiMetadataSuggestion>()
-            val sysPrompt = "You are a Chinese music metadata archivist. For each song, output JSON array of {id, artist, album, genre}. " +
-                "genre MUST be one of [流行, 摇滚, R&B, 爵士, 古典, 电子, 民谣, 说唱, OST, 古风, 纯音乐]. " +
-                "Fix 未知专辑/未知歌手 using Simplified Chinese official names if known. Output ONLY raw JSON array."
-            val listText = aiBatch.joinToString("\n") { s ->
-                "${s.id}|${s.title}|${s.artist}|${s.album}"
+
+            // Pre-enrich with local folder/filename clues + verified iTunes grounding hints
+            val hintsById = coroutineScope {
+                aiBatch.chunked(5).flatMap { chunk ->
+                    chunk.map { s ->
+                        async(Dispatchers.IO) {
+                            val (pTitle, pArtist, pAlbum) = parseLocalMetadataClues(s)
+                            val probe = s.copy(
+                                title = pTitle,
+                                artist = if (isMissingTag(s.artist, "未知歌手") && pArtist.isNotBlank()) pArtist else s.artist,
+                                album = if (isMissingTag(s.album, "未知专辑") && pAlbum.isNotBlank()) pAlbum else s.album,
+                            )
+                            val verified = runCatching { findBestVerifiedItunesMatch(probe) }.getOrNull()
+                            val itAlbum = verified?.optString("collectionName")?.trim()?.let { cleanItunesCollectionName(it) }.orEmpty()
+                            val itArtist = verified?.optString("artistName")?.trim().orEmpty()
+                            val itGenre = verified?.optString("primaryGenreName")?.trim()?.let { mapEnglishGenreToChinese(it) }.orEmpty()
+                            s.id to "cleanTitle=$pTitle;folder=${s.folderName};durSec=${s.durationMs / 1000};itunesArtist=$itArtist;itunesAlbum=$itAlbum;itunesGenre=$itGenre"
+                        }
+                    }.awaitAll()
+                }.toMap()
             }
+
+            val sysPrompt = "You are a strict, high-precision Chinese music metadata archivist.
+" +
+                "For each song line (id|title|artist|album|currentGenre|verifiedHints), output a JSON array of objects: {id, artist, album, genre}.
+" +
+                "STRICT ACCURACY RULES:
+" +
+                "1. genre MUST be one of [流行, 摇滚, R&B, 爵士, 古典, 电子, 民谣, 说唱, OST, 古风, 纯音乐].
+" +
+                "2. Prioritize verifiedHints (itunesArtist/itunesAlbum/itunesGenre and folder name) when non-empty.
+" +
+                "3. NEVER fabricate or guess an album or artist if you are not 100% certain — keep the original value instead.
+" +
+                "4. NEVER overwrite a valid non-empty album or artist unless it is missing/unknown/garbled.
+" +
+                "5. Use official Simplified Chinese names for Chinese songs/artists/albums. Output ONLY raw JSON array."
+
+            val listText = aiBatch.joinToString("
+") { s ->
+                "${s.id}|${s.title}|${s.artist}|${s.album}|${s.genre}|${hintsById[s.id].orEmpty()}"
+            }
+
             val rawJson = callOpenAiJson(sysPrompt, listText, settings).getOrThrow()
             val cleanedJson = rawJson
                 .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
             val arrStart = cleanedJson.indexOf('[')
             val arrEnd = cleanedJson.lastIndexOf(']')
+            val results = mutableListOf<AiMetadataSuggestion>()
             if (arrStart >= 0 && arrEnd > arrStart) {
                 val arr = JSONArray(cleanedJson.substring(arrStart, arrEnd + 1))
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val sid = obj.optLong("id", -1L)
                     val orig = byId[sid] ?: continue
-                    val newArtist = obj.optString("artist", orig.artist).trim().ifBlank { orig.artist }
-                    val newAlbum = obj.optString("album", orig.album).trim().ifBlank { orig.album }
-                    val newGenre = obj.optString("genre", orig.genre).trim().ifBlank { orig.genre }
+
+                    val rawArtist = obj.optString("artist", orig.artist).trim()
+                    val rawAlbum = obj.optString("album", orig.album).trim()
+                    val rawGenre = obj.optString("genre", orig.genre).trim()
+
+                    // Guard against AI hallucinations / overwriting already-valid tags
+                    val newArtist = if (isMissingTag(orig.artist, "未知歌手") && !isMissingTag(rawArtist, "未知歌手")) rawArtist else orig.artist
+                    val newAlbum = if (isMissingTag(orig.album, "未知专辑") && !isMissingTag(rawAlbum, "未知专辑")) rawAlbum else orig.album
+                    val newGenre = if (rawGenre in allowedGenres) rawGenre else orig.genre
+
                     if (newArtist != orig.artist || newAlbum != orig.album || newGenre != orig.genre) {
                         results.add(
                             AiMetadataSuggestion(
@@ -804,59 +1001,100 @@ class OnlineMetadataRepository(private val context: Context) {
             val cleanPrompt = prompt.trim()
             if (cleanPrompt.isBlank()) error("请输入你想创建的歌单描述")
 
-            // Deduplicate duplicate file copies (same title + artist) & avoid recently generated songs
             val uniqueSongs = songs
                 .distinctBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
             if (uniqueSongs.isEmpty()) error("当前曲库暂无歌曲")
 
+            // Parse optional requested count (e.g., "挑 15 首")
+            val requestedCount = Regex("""(\d{1,2})\s*首""").find(cleanPrompt)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(3, 40) ?: 20
+
             val freshFirst = uniqueSongs.filter { it.id !in recentAiPickedIds }.shuffled() +
                 uniqueSongs.filter { it.id in recentAiPickedIds }.shuffled()
 
-            if (settings.customApiKey.isBlank()) {
-                val p = cleanPrompt.lowercase()
-                val scored = freshFirst.filter { s ->
-                    val inferred = s.genre.ifBlank { inferGenreByLocalRules(s) }
-                    val hay = "${s.title} ${s.artist} ${s.album} $inferred ${s.filePath}".lowercase()
-                    when {
-                        "r&b" in p || "soul" in p -> "r&b" in hay || "soul" in hay
-                        "摇滚" in p || "rock" in p -> "摇滚" in hay || "rock" in hay
-                        "爵士" in p || "jazz" in p -> "爵士" in hay || "jazz" in hay
-                        "民谣" in p || "雨" in p -> "民谣" in hay || "folk" in hay
-                        "纯音乐" in p || "专注" in p || "古典" in p -> "纯音乐" in hay || "古典" in hay || "instrumental" in hay
-                        "电子" in p || "运动" in p || "跑" in p || "节奏" in p -> "电子" in hay || "说唱" in hay || "r&b" in hay
-                        "无损" in p || "hi-res" in p -> s.filePath.lowercase().let { ".flac" in it || ".ape" in it || ".wav" in it }
-                        else -> p.split(" ", "、", "的").any { kw -> kw.length >= 2 && kw in hay }
-                    }
+            val p = cleanPrompt.lowercase()
+            val stopWords = setOf("挑", "首", "适合", "听的", "的歌", "歌单", "音乐", "帮我", "创建", "生成", "一个", "一些", "推荐")
+            val rawTokens = p
+                .replace(Regex("""挑\s*\d+\s*首"""), " ")
+                .split(Regex("""[\s,，、。/+\-_的]+"""))
+                .map { it.trim() }
+                .filter { it.length >= 2 && it !in stopWords }
+
+            // Strict multi-factor relevance scorer (NEVER pads with random unrelated songs!)
+            fun scoreSongForPrompt(s: Song): Int {
+                val inferred = s.genre.ifBlank { inferGenreByLocalRules(s) }
+                val titleLow = s.title.lowercase()
+                val artistLow = s.artist.lowercase()
+                val albumLow = s.album.lowercase()
+                val folderLow = s.folderName.lowercase()
+                val genreLow = inferred.lowercase()
+                val hay = "$titleLow $artistLow $albumLow $genreLow $folderLow ${s.filePath.lowercase()}"
+                var score = 0
+
+                // Direct artist / title / album / folder keyword hits
+                for (kw in rawTokens) {
+                    if (kw in artistLow) score += 60
+                    else if (kw in titleLow) score += 50
+                    else if (kw in albumLow || kw in folderLow) score += 40
+                    else if (kw in genreLow) score += 38
+                    else if (kw in hay) score += 22
                 }
-                val finalPicked = (scored + freshFirst.filter { it !in scored })
-                    .distinctBy { it.id }
-                    .take(20)
+
+                // Semantic genre & mood matching
+                if (("r&b" in p || "节奏布鲁斯" in p || "soul" in p) && ("r&b" in hay || "soul" in hay)) score += 36
+                if (("摇滚" in p || "rock" in p) && ("摇滚" in hay || "rock" in hay)) score += 36
+                if (("爵士" in p || "jazz" in p || "慵懒" in p || "微醺" in p || "咖啡" in p) && ("爵士" in hay || "jazz" in hay)) score += 36
+                if (("民谣" in p || "folk" in p || "雨" in p || "治愈" in p || "安静" in p) && ("民谣" in hay || "folk" in hay)) score += 36
+                if (("纯音乐" in p || "专注" in p || "学习" in p || "古典" in p || "钢琴" in p || "轻音乐" in p) && ("纯音乐" in hay || "古典" in hay || "instrumental" in hay || "piano" in hay)) score += 36
+                if (("电子" in p || "电音" in p || "运动" in p || "晨跑" in p || "跑步" in p || "节奏" in p || "健身" in p) && ("电子" in hay || "说唱" in hay || "edm" in hay || "hip" in hay || "dance" in hay)) score += 36
+                if (("说唱" in p || "rap" in p || "嘻哈" in p) && ("说唱" in hay || "rap" in hay || "hip" in hay)) score += 36
+                if (("古风" in p || "国风" in p || "戏腔" in p) && ("古风" in hay || "国风" in hay)) score += 36
+                if (("ost" in p || "影视" in p || "原声" in p || "动漫" in p) && ("ost" in hay || "soundtrack" in hay)) score += 36
+                if (("无损" in p || "hi-res" in p || "flac" in p || "母带" in p) && (".flac" in hay || ".ape" in hay || ".wav" in hay || ".dsf" in hay)) score += 34
+                if (("粤语" in p || "港乐" in p) && ("粤" in hay || "陈奕迅" in hay || "张国荣" in hay || "王菲" in hay || "beyond" in hay || "李克勤" in hay || "张学友" in hay)) score += 34
+
+                return score
+            }
+
+            val scoredPairs = freshFirst
+                .map { s -> s to scoreSongForPrompt(s) }
+                .filter { it.second > 0 }
+                .sortedByDescending { it.second }
+
+            if (settings.customApiKey.isBlank()) {
+                if (scoredPairs.isEmpty()) {
+                    error("曲库中暂未匹配到符合「$cleanPrompt」的歌曲，建议先做一次曲库编目或换个歌手/曲风关键词试试")
+                }
+                val finalPicked = scoredPairs.take(requestedCount).map { it.first }
                 finalPicked.forEach { recentAiPickedIds.add(it.id) }
                 if (recentAiPickedIds.size > uniqueSongs.size * 0.75) recentAiPickedIds.clear()
-                val shortTitle = cleanPrompt.replace(Regex("""挑\s*\d+\s*首"""), "").trim().take(12).ifBlank { "智能精选" }
+                val shortTitle = cleanPrompt.replace(Regex("""挑\s*\d+\s*首"""), "").replace("适合", "").replace("的歌", "").trim().take(12).ifBlank { "智能精选" }
                 return@runCatching AiPlaylistResult(name = shortTitle, songIds = finalPicked.map { it.id })
             }
 
-            // Build a diverse 130-song candidate pool (keyword-relevant + shuffled fresh songs across whole library)
-            val p = cleanPrompt.lowercase()
-            val relevant = freshFirst.filter { s ->
-                val inferred = s.genre.ifBlank { inferGenreByLocalRules(s) }
-                val hay = "${s.title} ${s.artist} ${s.album} $inferred".lowercase()
-                p.split(" ", "、", "的", "和").any { kw -> kw.length >= 2 && kw in hay }
-            }.take(45)
-            val restPool = freshFirst.filter { it !in relevant }.take(130 - relevant.size)
-            val pool = (relevant + restPool).shuffled()
+            // LLM mode: feed strictly high-relevance candidates first; NEVER force unrelated padding!
+            val relevantSongs = scoredPairs.map { it.first }.take(70)
+            val pool = if (relevantSongs.size >= 10) {
+                relevantSongs
+            } else {
+                (relevantSongs + freshFirst.filter { it !in relevantSongs }.take(75 - relevantSongs.size))
+            }
             val validIds = pool.map { it.id }.toSet()
 
-            val catalogText = pool.joinToString("\n") { s ->
+            val catalogText = pool.joinToString("
+") { s ->
                 val g = s.genre.ifBlank { inferGenreByLocalRules(s) }.ifBlank { s.album }
                 "${s.id}|${s.title}|${s.artist}|$g"
             }
-            val sysPrompt = "You are a music curator. From the diverse local song catalog (id|title|artist|genre_or_album), " +
-                "pick 15-22 DISTINCT songs that best match the user's mood/genre request and invent a poetic Chinese playlist title. " +
-                "Do NOT repeat the same artist more than 3 times unless requested. " +
-                "Return ONLY JSON: {\"name\": \"...\", \"songIds\": [123, 456]}."
-            val userMsg = "User request: $cleanPrompt\n\nCatalog:\n$catalogText"
+            val sysPrompt = "You are a strict, high-precision music curator. From the local song catalog (id|title|artist|genre_or_album), " +
+                "pick ONLY songs that GENUINELY match the user's request (up to $requestedCount songs). " +
+                "STRICT RULE: NEVER pad with unrelated songs just to reach a target count! " +
+                "If only 4 songs genuinely match, return ONLY those 4 IDs. If none match, return empty songIds: []. " +
+                "Invent a concise, poetic Chinese playlist title. " +
+                "Return ONLY JSON: {"name": "...", "songIds": [123, 456]}."
+            val userMsg = "User request: $cleanPrompt
+
+Catalog:
+$catalogText"
             val rawJson = callOpenAiJson(sysPrompt, userMsg, settings).getOrThrow()
             val objStart = rawJson.indexOf('{')
             val objEnd = rawJson.lastIndexOf('}')
@@ -869,7 +1107,7 @@ class OnlineMetadataRepository(private val context: Context) {
                 val id = idsArr.optLong(i, -1L)
                 if (id in validIds && id !in pickedIds) pickedIds.add(id)
             }
-            if (pickedIds.isEmpty()) error("未匹配到符合条件的本地歌曲，请换个描述试试")
+            if (pickedIds.isEmpty()) error("曲库中未找到真正符合「$cleanPrompt」的歌曲，请换个描述试试")
             pickedIds.forEach { recentAiPickedIds.add(it) }
             if (recentAiPickedIds.size > uniqueSongs.size * 0.75) recentAiPickedIds.clear()
             AiPlaylistResult(name = name, songIds = pickedIds)

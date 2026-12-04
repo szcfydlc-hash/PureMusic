@@ -190,7 +190,7 @@ fun ImmersiveLyricsHost(
     val view = LocalView.current
     val sceneHasDarkBackdrop = when (style) {
         ImmersionLyricStyle.SPATIAL_GALLERY, ImmersionLyricStyle.VINYL_LIGHTFIELD -> true
-        ImmersionLyricStyle.VINYL_STUDY, ImmersionLyricStyle.ARCHITECTURAL_GRID -> isDarkTheme
+        ImmersionLyricStyle.VINYL_STUDY, ImmersionLyricStyle.ARCHITECTURAL_GRID, ImmersionLyricStyle.FULL_SCROLL -> isDarkTheme
     }
     DisposableEffect(sceneHasDarkBackdrop, isDarkTheme) {
         val window = (view.context as? Activity)?.window
@@ -312,6 +312,42 @@ fun ImmersiveLyricsHost(
                     lyricStyleItalic = lyricStyleItalic,
                     dynamicAccent = dynamicAccent,
                     dynamicGlow = dynamicGlow,
+                    currentStyle = targetStyle,
+                    isTranslatingLyrics = isTranslatingLyrics,
+                    showOffsetBar = showOffsetBar,
+                    lyricOffsetMs = lyricOffsetMs,
+                    onToggleOffsetBar = { showOffsetBar = !showOffsetBar },
+                    onSelectStyle = onSelectStyle,
+                    spectrumStyle = spectrumStyle,
+                    onSelectSpectrumStyle = onSelectSpectrumStyle,
+                    onBackToVinyl = onBackToVinyl,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onSeekTo = onSeekTo,
+                    onTranslateLyrics = onTranslateLyrics,
+                    onOpenLyricsSearch = onOpenLyricsSearch,
+                    onOpenCoverSearch = onOpenCoverSearch,
+                    onOpenFullLyricsSheet = onOpenFullLyricsSheet,
+                    onAdjustLyricOffset = onAdjustLyricOffset,
+                    onResetLyricOffset = onResetLyricOffset,
+                )
+            }
+
+            ImmersionLyricStyle.FULL_SCROLL -> {
+                FullScrollLyricsImmersiveView(
+                    song = song,
+                    lyrics = lyrics,
+                    audioSpec = audioSpec,
+                    activeIdx = activeIdx,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    isPlaying = isPlaying,
+                    spectrumBands = spectrumBands,
+                    lyricFamily = lyricFamily,
+                    lyricStyleItalic = lyricStyleItalic,
+                    dynamicAccent = dynamicAccent,
+                    isDarkTheme = isDarkTheme,
                     currentStyle = targetStyle,
                     isTranslatingLyrics = isTranslatingLyrics,
                     showOffsetBar = showOffsetBar,
@@ -3031,3 +3067,377 @@ fun ImmersiveControlSheet(
     }
 }
 
+
+/**
+ * 5. 长卷全词 (Full-Scroll Lyrics) — 75% 全屏沉浸完整滚动歌词，告别弹窗割裂感
+ */
+@Composable
+private fun FullScrollLyricsImmersiveView(
+    song: Song,
+    lyrics: List<LyricLine>,
+    audioSpec: AudioTechSpec,
+    activeIdx: Int,
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    spectrumBands: FloatArray,
+    lyricFamily: FontFamily,
+    lyricStyleItalic: FontStyle,
+    dynamicAccent: Color,
+    isDarkTheme: Boolean,
+    currentStyle: ImmersionLyricStyle,
+    isTranslatingLyrics: Boolean,
+    showOffsetBar: Boolean,
+    lyricOffsetMs: Long,
+    onToggleOffsetBar: () -> Unit,
+    onSelectStyle: (ImmersionLyricStyle) -> Unit,
+    spectrumStyle: SpectrumStyle,
+    onSelectSpectrumStyle: (SpectrumStyle) -> Unit,
+    onBackToVinyl: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onTranslateLyrics: () -> Unit,
+    onOpenLyricsSearch: () -> Unit,
+    onOpenCoverSearch: () -> Unit,
+    onOpenFullLyricsSheet: () -> Unit,
+    onAdjustLyricOffset: (Long) -> Unit,
+    onResetLyricOffset: () -> Unit,
+) {
+    val bg = if (isDarkTheme) Color(0xFF121110) else Color(0xFFF5F1EA)
+    val inkPrimary = if (isDarkTheme) Color(0xFFF3ECE2) else Color(0xFF1D1A17)
+    val inkSecondary = if (isDarkTheme) Color(0xFF9B9286) else Color(0xFF7B7369)
+    val accent = if (isDarkTheme) Color(0xFFD7A866) else dynamicAccent
+    val dividerColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color(0xFF1D1A17).copy(alpha = 0.08f)
+
+    var centerAligned by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var isUserBrowsing by remember { mutableStateOf(false) }
+
+    // Detect manual drag vs auto-scroll; auto-recenter after 3.2s idle
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            isUserBrowsing = true
+        } else if (isUserBrowsing) {
+            kotlinx.coroutines.delay(3_200L)
+            isUserBrowsing = false
+            if (activeIdx >= 0 && lyrics.isNotEmpty()) {
+                val target = (activeIdx - 2).coerceAtLeast(0)
+                listState.animateScrollToItem(target)
+            }
+        }
+    }
+
+    LaunchedEffect(activeIdx, song.id) {
+        if (!isUserBrowsing && activeIdx >= 0 && lyrics.isNotEmpty()) {
+            val target = (activeIdx - 2).coerceAtLeast(0)
+            listState.animateScrollToItem(target)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg),
+    ) {
+        // Subtle atmospheric corner glow
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to accent.copy(alpha = if (isDarkTheme) 0.12f else 0.055f),
+                    1.0f to Color.Transparent,
+                    center = Offset(size.width * 0.22f, size.height * 0.18f),
+                    radius = size.minDimension * 0.72f,
+                ),
+                radius = size.minDimension * 0.72f,
+                center = Offset(size.width * 0.22f, size.height * 0.18f),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            // 1. Minimal Single-Line Header (reuses ImmersiveTopBar + compact song row)
+            ImmersiveTopBar(
+                title = "${song.title} · ${song.artist}",
+                ink = inkPrimary,
+                accent = accent,
+                currentStyle = currentStyle,
+                isTranslatingLyrics = isTranslatingLyrics,
+                showOffsetBar = showOffsetBar,
+                onSelectStyle = onSelectStyle,
+                currentSpectrumStyle = spectrumStyle,
+                onSelectSpectrumStyle = onSelectSpectrumStyle,
+                onBackToVinyl = onBackToVinyl,
+                onToggleOffsetBar = onToggleOffsetBar,
+                onTranslateLyrics = onTranslateLyrics,
+                onOpenLyricsSearch = onOpenLyricsSearch,
+                onOpenCoverSearch = onOpenCoverSearch,
+                onOpenFullLyricsSheet = onOpenFullLyricsSheet,
+                isDarkSurface = isDarkTheme,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+
+            // Compact subtitle & alignment switcher strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (audioSpec.displayText.isNotBlank()) "${song.album} · ${audioSpec.displayText}" else song.album,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(0.75.dp, dividerColor, RoundedCornerShape(12.dp))
+                        .clickable { centerAligned = !centerAligned }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = if (centerAligned) "居中排印" else "左齐杂志",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = inkSecondary,
+                    )
+                }
+            }
+
+            if (showOffsetBar) {
+                ImmersiveOffsetStrip(
+                    offsetMs = lyricOffsetMs,
+                    ink = inkPrimary,
+                    accent = accent,
+                    onAdjust = onAdjustLyricOffset,
+                    onReset = onResetLyricOffset,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                )
+            }
+
+            HorizontalDivider(thickness = 0.6.dp, color = dividerColor)
+
+            // 2. 75% Height Full-Song Native Scrolling Lyrics Stage
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                if (lyrics.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "暂无同步歌词",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = lyricFamily),
+                                color = inkSecondary,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(0.85.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                    .clickable(onClick = onOpenLyricsSearch)
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = "搜索匹配歌词",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 84.dp, bottom = 148.dp, start = 22.dp, end = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(lyrics, key = { idx, line -> "${idx}_${line.timeMs}" }) { index, line ->
+                            val isActive = index == activeIdx
+                            val isNear = kotlin.math.abs(index - activeIdx) == 1
+                            val targetAlpha = when {
+                                isActive -> 1.0f
+                                isNear -> 0.50f
+                                else -> 0.28f
+                            }
+                            val textAlpha by animateFloatAsState(
+                                targetValue = targetAlpha,
+                                animationSpec = tween(240),
+                                label = "fullScrollLineAlpha",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        isUserBrowsing = false
+                                        onSeekTo(line.timeMs)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!centerAligned) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.5.dp)
+                                            .height(if (isActive) 24.dp else 0.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (isActive) accent else Color.Transparent),
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = if (centerAligned) Alignment.CenterHorizontally else Alignment.Start,
+                                ) {
+                                    Text(
+                                        text = line.primaryText,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = lyricFamily,
+                                            fontStyle = lyricStyleItalic,
+                                            fontSize = if (isActive) 21.sp else 17.5.sp,
+                                            lineHeight = if (isActive) 31.sp else 26.sp,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = inkPrimary.copy(alpha = textAlpha),
+                                        textAlign = if (centerAligned) TextAlign.Center else TextAlign.Start,
+                                    )
+                                    if (!line.secondaryText.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = line.secondaryText,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = if (isActive) 13.5.sp else 12.sp,
+                                                lineHeight = 19.sp,
+                                            ),
+                                            color = inkSecondary.copy(alpha = if (isActive) 0.90f else 0.45f),
+                                            textAlign = if (centerAligned) TextAlign.Center else TextAlign.Start,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Top & Bottom Atmospheric Fade Masks
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .background(Brush.verticalGradient(listOf(bg, Color.Transparent))),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(60.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, bg))),
+                    )
+
+                    // Floating "Return to Current Line" pill while user is manually scrolling
+                    if (isUserBrowsing && activeIdx >= 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 18.dp, bottom = 14.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(bg.copy(alpha = 0.94f))
+                                .border(0.85.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                .clickable {
+                                    isUserBrowsing = false
+                                    scope.launch {
+                                        listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "↩ 回到当前句",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Compact Bottom Live Spectrum Seekbar & Minimal Playback Controls
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LiveSpectrumWaveformSeekBar(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    spectrumBands = spectrumBands,
+                    isPlaying = isPlaying,
+                    playedColor = accent,
+                    unplayedColor = inkPrimary.copy(alpha = 0.20f),
+                    needleColor = accent,
+                    timestampColor = inkSecondary,
+                    spectrumStyle = spectrumStyle,
+                    onSeekTo = onSeekTo,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onSkipPrevious) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "上一首",
+                            tint = inkPrimary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .border(1.2.dp, inkPrimary.copy(alpha = 0.80f), CircleShape)
+                            .clickable(onClick = onTogglePlayPause),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            tint = inkPrimary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    IconButton(onClick = onSkipNext) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "下一首",
+                            tint = inkPrimary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

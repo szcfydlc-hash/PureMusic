@@ -400,6 +400,18 @@ private fun PureMusicApp(
         val aiSuggestions by viewModel.aiSuggestions.collectAsStateWithLifecycle()
         val isAiAnalyzing by viewModel.isAiAnalyzing.collectAsStateWithLifecycle()
         val aiStatusMessage by viewModel.aiStatusMessage.collectAsStateWithLifecycle()
+    val undoableMetaCount by viewModel.lastAppliedMetaRollbackCount.collectAsStateWithLifecycle()
+    val lastCreatedAiPlaylist by viewModel.lastCreatedAiPlaylist.collectAsStateWithLifecycle()
+    var showFloatingUndoBar by remember { mutableStateOf(false) }
+    LaunchedEffect(undoableMetaCount, lastCreatedAiPlaylist) {
+        if (undoableMetaCount > 0 || lastCreatedAiPlaylist != null) {
+            showFloatingUndoBar = true
+            delay(7_000L)
+            showFloatingUndoBar = false
+        } else {
+            showFloatingUndoBar = false
+        }
+    }
         val isAiPlaylistGenerating by viewModel.isAiPlaylistGenerating.collectAsStateWithLifecycle()
         var showAiOrganizer by remember { mutableStateOf(false) }
         val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
@@ -987,7 +999,60 @@ private fun PureMusicApp(
             )
         }
 
-        if (showAiOrganizer) {
+        AnimatedVisibility(
+            visible = showFloatingUndoBar && !showAiOrganizer && (undoableMetaCount > 0 || lastCreatedAiPlaylist != null),
+            enter = fadeIn(tween(200)) + slideInVertically(initialOffsetY = { it / 2 }),
+            exit = fadeOut(tween(180)) + slideOutVertically(targetOffsetY = { it / 2 }),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 148.dp),
+        ) {
+            val isPlaylistUndo = lastCreatedAiPlaylist != null && undoableMetaCount == 0
+            val labelText = if (isPlaylistUndo) {
+                "已创建歌单「${lastCreatedAiPlaylist?.second.orEmpty()}」"
+            } else {
+                "已完成 $undoableMetaCount 首曲库编目写入"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(10.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.inverseSurface)
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "撤销",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFE88A7A),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            if (isPlaylistUndo) {
+                                viewModel.undoLastAiPlaylist()
+                            } else {
+                                viewModel.undoLastAiMetadataApply()
+                            }
+                            showFloatingUndoBar = false
+                            Toast.makeText(context, "已撤销回退", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+                if (showAiOrganizer) {
             AiLibraryOrganizerSheet(
                 allSongs = allSongs,
                 suggestions = aiSuggestions,
@@ -1000,6 +1065,10 @@ private fun PureMusicApp(
                 onToggleSuggestion = viewModel::toggleAiSuggestion,
                 onApplySuggestions = viewModel::applySelectedAiSuggestions,
                 onGeneratePlaylist = viewModel::generateAiPlaylist,
+                undoableMetaCount = undoableMetaCount,
+                onUndoMetadataApply = viewModel::undoLastAiMetadataApply,
+                lastCreatedPlaylistName = lastCreatedAiPlaylist?.second,
+                onUndoCreatedPlaylist = viewModel::undoLastAiPlaylist,
             )
         }
 
