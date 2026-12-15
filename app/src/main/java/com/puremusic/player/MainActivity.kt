@@ -485,7 +485,7 @@ private fun PureMusicApp(
         }
 
         val requestDeleteLocalSong: (Song) -> Unit = { song ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && song.contentUri.scheme == "content") {
                 runCatching {
                     val pi = MediaStore.createDeleteRequest(context.contentResolver, listOf(song.contentUri))
                     pendingSystemDeleteSong = song
@@ -534,20 +534,25 @@ private fun PureMusicApp(
 
         val requestBatchDeleteSongs: (List<Song>) -> Unit = { targets ->
             if (targets.isNotEmpty()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    runCatching {
-                        val pi = MediaStore.createDeleteRequest(
-                            context.contentResolver,
-                            targets.map { it.contentUri },
-                        )
-                        pendingBatchDeleteSongs = targets
-                        batchDeleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                    }.onFailure {
-                        Toast.makeText(context, "批量删除请求失败", Toast.LENGTH_SHORT).show()
+                val (mediaStoreTargets, fileTargets) = targets.partition { it.contentUri.scheme == "content" }
+                fileTargets.forEach { viewModel.deleteSongLegacy(it) }
+                if (mediaStoreTargets.isNotEmpty()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val distinctUris = mediaStoreTargets.map { it.contentUri }.distinct()
+                        runCatching {
+                            val pi = MediaStore.createDeleteRequest(
+                                context.contentResolver,
+                                distinctUris,
+                            )
+                            pendingBatchDeleteSongs = mediaStoreTargets
+                            batchDeleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                        }.onFailure {
+                            mediaStoreTargets.forEach { viewModel.deleteSongLegacy(it) }
+                        }
+                    } else {
+                        mediaStoreTargets.forEach { viewModel.deleteSongLegacy(it) }
+                        Toast.makeText(context, "已删除 ${mediaStoreTargets.size} 首歌曲", Toast.LENGTH_SHORT).show()
                     }
-                } else {
-                    targets.forEach { viewModel.deleteSongLegacy(it) }
-                    Toast.makeText(context, "已删除 ${targets.size} 首歌曲", Toast.LENGTH_SHORT).show()
                 }
             }
         }

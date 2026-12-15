@@ -1717,11 +1717,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteSongLegacy(song: Song) {
         viewModelScope.launch {
-            val deleted = runCatching {
-                getApplication<Application>().contentResolver.delete(song.contentUri, null, null) > 0
-            }.getOrDefault(false)
+            val deleted = withContext(Dispatchers.IO) {
+                var ok = false
+                if (song.contentUri.scheme == "content") {
+                    ok = runCatching {
+                        getApplication<Application>().contentResolver.delete(song.contentUri, null, null) > 0
+                    }.getOrDefault(false)
+                }
+                if (!ok && song.filePath.isNotBlank()) {
+                    ok = runCatching {
+                        val f = File(song.filePath)
+                        !f.exists() || f.delete()
+                    }.getOrDefault(false)
+                }
+                ok
+            }
             if (deleted) {
                 onSongDeletedFromDevice(song)
+                Toast.makeText(getApplication(), "已删除「${song.title}」", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    getApplication(),
+                    "系统存储权限限制，请在文件管理器中删除「${song.title}」",
+                    Toast.LENGTH_LONG,
+                ).show()
             }
         }
     }
