@@ -265,8 +265,10 @@ fun AddToPlaylistDialog(
 @Composable
 fun SleepTimerDialog(
     remainingMs: Long?,
+    stopAfterCurrentTrack: Boolean = false,
     onDismiss: () -> Unit,
     onSelectMinutes: (Int) -> Unit,
+    onSelectStopAfterCurrentTrack: () -> Unit = {},
     onCancelTimer: () -> Unit,
 ) {
     val options = listOf(10, 15, 30, 45, 60, 90)
@@ -280,18 +282,56 @@ fun SleepTimerDialog(
         title = { Text("睡眠定时关闭", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (remainingMs != null) {
+                when {
+                    remainingMs != null -> {
+                        Text(
+                            text = "剩余倒计时：${formatCountdown(remainingMs)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    stopAfterCurrentTrack -> {
+                        Text(
+                            text = "已设定：播放完本首后自动暂停",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = "选择定时自动暂停方式：",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(chipShape)
+                        .background(
+                            if (stopAfterCurrentTrack) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.background,
+                        )
+                        .border(
+                            width = if (stopAfterCurrentTrack) 1.dp else 0.75.dp,
+                            color = if (stopAfterCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            shape = chipShape,
+                        )
+                        .clickable {
+                            onSelectStopAfterCurrentTrack()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        text = "剩余倒计时：${formatCountdown(remainingMs)}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = if (stopAfterCurrentTrack) "播放本首后关闭（已开启）" else "播放本首后关闭",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (stopAfterCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
-                    )
-                } else {
-                    Text(
-                        text = "选择在多少分钟后自动暂停播放：",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 FlowRow(
@@ -322,7 +362,7 @@ fun SleepTimerDialog(
             }
         },
         confirmButton = {
-            if (remainingMs != null) {
+            if (remainingMs != null || stopAfterCurrentTrack) {
                 TextButton(
                     onClick = {
                         onCancelTimer()

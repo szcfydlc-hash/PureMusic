@@ -140,13 +140,13 @@ object AudioSpectrumBus {
         }
         _beatEnergy.value = smoothedBeat.coerceIn(0f, 1f)
 
-        // Adaptive soft-knee peak normalization with snappier dynamic contrast
+        // Adaptive slow-decay peak normalization preserves real musical dynamics (quiet vs. chorus contrast)
         runningPeakDb = if (frameMax > runningPeakDb) {
-            runningPeakDb + (frameMax - runningPeakDb) * 0.42f
+            runningPeakDb + (frameMax - runningPeakDb) * 0.36f
         } else {
-            (runningPeakDb * 0.984f).coerceAtLeast(0.14f)
+            (runningPeakDb * 0.996f).coerceAtLeast(0.22f)
         }
-        val normScale = 1f / runningPeakDb.coerceAtLeast(0.14f)
+        val normScale = 1f / runningPeakDb.coerceAtLeast(0.22f)
 
         val next = FloatArray(BAND_COUNT)
         for (b in 0 until BAND_COUNT) {
@@ -155,19 +155,21 @@ object AudioSpectrumBus {
             val c = rawBands[b]
             val r = rawBands[(b + 1).coerceAtMost(BAND_COUNT - 1)]
             val blended = (l * 0.10f + c * 0.80f + r * 0.10f) * normScale
-            // Expand dynamic contrast (deep valleys, tall expressive peaks) + subtle beat kick surge
-            val contrasted = blended.coerceIn(0f, 1.45f).pow(1.42f)
+            // Expand dynamic contrast (quiet passages stay calm, beats punch cleanly)
+            val gated = (blended - 0.04f).coerceAtLeast(0f) / 0.96f
+            val contrasted = gated.coerceIn(0f, 1.45f).pow(1.58f)
             val bandPos = b.toFloat() / (BAND_COUNT - 1)
-            val beatKick = smoothedBeat * (0.20f * (1f - bandPos * 0.55f))
-            val shaped = tanh(((contrasted + beatKick) * 1.32f).toDouble()).toFloat().coerceIn(0f, 0.98f)
+            val beatKick = smoothedBeat * (0.28f * (1f - bandPos * 0.58f))
+            val shaped = tanh(((contrasted + beatKick) * 1.24f).toDouble()).toFloat().coerceIn(0f, 0.98f)
 
             val prev = smoothed[b]
+            // Musical asymmetric envelope: fast punchy attack (~18ms), smooth expressive release (~180-220ms)
             val damped = if (shaped > prev) {
-                prev + (shaped - prev) * 0.88f
+                prev + (shaped - prev) * 0.62f
             } else {
-                prev + (shaped - prev) * 0.42f
+                prev + (shaped - prev) * 0.18f
             }
-            smoothed[b] = if (abs(damped) < 0.004f) 0f else damped
+            smoothed[b] = if (abs(damped) < 0.012f) 0f else damped
             next[b] = smoothed[b]
         }
         _bands.value = next

@@ -1,5 +1,6 @@
 package com.puremusic.player.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -10,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -89,11 +91,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -104,6 +108,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.puremusic.player.data.model.Album
 import com.puremusic.player.data.model.AudioTechSpec
+import com.puremusic.player.data.model.LyricLine
 import com.puremusic.player.data.model.PlayerUiState
 import com.puremusic.player.data.model.Song
 import com.puremusic.player.data.model.SpectrumStyle
@@ -862,6 +867,8 @@ fun ModularTurntablePlayerScreen(
     albums: List<Album> = emptyList(),
     playerState: PlayerUiState,
     audioSpec: AudioTechSpec,
+    lyrics: List<LyricLine> = emptyList(),
+    adjustedPosMs: Long = playerState.positionMs,
     spectrumStyle: SpectrumStyle = SpectrumStyle.SILK_RIBBON,
     dynamicAccent: Color = spec.orange,
     isFavorite: Boolean,
@@ -1020,16 +1027,14 @@ fun ModularTurntablePlayerScreen(
                 ),
             )
             .modularBrushedMetal(spec)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .onGloballyPositioned { coords ->
                 rootTopLeft = coords.boundsInRoot().topLeft
             },
     ) {
-        ModularScrew(spec, Modifier.align(Alignment.TopStart).padding(10.dp))
-        ModularScrew(spec, Modifier.align(Alignment.TopEnd).padding(10.dp))
-        ModularScrew(spec, Modifier.align(Alignment.BottomStart).padding(10.dp))
-        ModularScrew(spec, Modifier.align(Alignment.BottomEnd).padding(10.dp))
+        ModularScrew(spec, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(10.dp))
+        ModularScrew(spec, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
+        ModularScrew(spec, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(10.dp))
+        ModularScrew(spec, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(10.dp))
 
         // Flying vinyl strictly UNDER control-deck (zIndex 15f < 30f), ABOVE platter/bay
         if (mountingStage == 2 && platterCenter != Offset.Zero && bayCenter != Offset.Zero) {
@@ -1067,8 +1072,13 @@ fun ModularTurntablePlayerScreen(
             }
         }
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Minimalist Top Bar (Above Unified Main Container)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            // 1. Minimalist Top Bar (Edge-to-Edge Unibody)
             val rateKhz = if (audioSpec.sampleRateHz > 0) {
                 val khz = audioSpec.sampleRateHz / 1000f
                 if (khz % 1f == 0f) "${khz.toInt()}kHz" else "${String.format("%.1f", khz)}kHz"
@@ -1166,55 +1176,25 @@ fun ModularTurntablePlayerScreen(
                 }
             }
 
-            // Unified Machined Housing (Upper Platter Deck + Machined Seam + Lower Control Deck)
-            val mainRadius = 20.dp
-            val wellBrush = Brush.linearGradient(
-                colors = listOf(spec.wellTop, spec.wellBot),
-                start = Offset(0f, 0f),
-                end = Offset(600f, 900f),
-            )
-            val deckBrush = Brush.verticalGradient(listOf(spec.deckTop, spec.deckBot))
-            val seamDarkColor = if (spec.isDark) Color.Black.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.16f)
-            val seamHighlight = if (spec.isDark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.75f)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                    .shadow(
-                        elevation = if (spec.isDark) 16.dp else 12.dp,
-                        shape = RoundedCornerShape(mainRadius),
-                        ambientColor = Color.Black.copy(alpha = 0.24f),
-                        spotColor = Color.Black.copy(alpha = 0.28f),
-                    )
-                    .clip(RoundedCornerShape(mainRadius))
-                    .border(
-                        width = 0.9.dp,
-                        color = if (spec.isDark) Color.Black.copy(alpha = 0.68f) else spec.etchDark,
-                        shape = RoundedCornerShape(mainRadius),
-                    ),
-            ) {
-                // Tier 1: Turntable Platter Well (Recessed Circular Well + Spectrum + Vinyl + Meta Row)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1.42f)
-                        .background(wellBrush)
+            // Edge-to-Edge Unibody Layout (Portrait vertical / Landscape-Tablet dual-column console)
+            val seamDarkColor = if (spec.isDark) Color.Black.copy(alpha = 0.72f) else Color(0x241D1C1A)
+            val seamHighlight = if (spec.isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.78f)
+            val config = LocalConfiguration.current
+            val isWideLandscape = config.screenWidthDp > config.screenHeightDp || config.screenWidthDp >= 600
+
+            val platterStage: @Composable (Modifier) -> Unit = { stageModifier ->
+                BoxWithConstraints(
+                    modifier = stageModifier
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                         .zIndex(5f),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val boxMaxWidth = maxWidth
-                        val boxMaxHeight = maxHeight
-                        val discDp = (minOf(boxMaxWidth, boxMaxHeight) * 0.63f).coerceIn(160.dp, 212.dp)
-                        val wellRecessDp = (minOf(boxMaxWidth, boxMaxHeight) * 0.94f).coerceIn(discDp + 44.dp, 286.dp)
-                        val discPx = with(density) { discDp.toPx() }
-                        platterWidthPx = discPx
+                    val boxMaxWidth = maxWidth
+                    val boxMaxHeight = maxHeight
+                    val discDp = (minOf(boxMaxWidth, boxMaxHeight) * 0.62f).coerceIn(148.dp, 212.dp)
+                    val wellRecessDp = (minOf(boxMaxWidth, boxMaxHeight) * 0.94f).coerceIn(discDp + 44.dp, 286.dp)
+                    val discPx = with(density) { discDp.toPx() }
+                    platterWidthPx = discPx
 
                         // Circular Recessed Platter Well + Machined Flange Ring
                         Canvas(
@@ -1290,7 +1270,7 @@ fun ModularTurntablePlayerScreen(
                     }
                     val accentLuma = 0.299f * dynamicAccent.red + 0.587f * dynamicAccent.green + 0.114f * dynamicAccent.blue
                     val spectrumAccent = when {
-                        !spec.isDark && accentLuma > 0.62f -> androidx.compose.ui.graphics.lerp(dynamicAccent, Color(0xFF1A1816), 0.38f)
+                        !spec.isDark -> toLightMineralAccent(dynamicAccent)
                         spec.isDark && accentLuma < 0.36f -> androidx.compose.ui.graphics.lerp(dynamicAccent, Color(0xFFEFECE6), 0.42f)
                         else -> dynamicAccent
                     }
@@ -1503,11 +1483,95 @@ fun ModularTurntablePlayerScreen(
                 }
                     }
 
-                    // Bottom left-right track meta + tactile micro keys + recessed CNC rotary knob
+            }
+
+            // Seamless Inline 2-Line Synced Lyrics + Meta + CNC Seam + Controls
+            val controlDeckSection: @Composable (Modifier) -> Unit = { deckModifier ->
+                Column(
+                    modifier = deckModifier,
+                    verticalArrangement = if (isWideLandscape) Arrangement.Center else Arrangement.Bottom,
+                ) {
+                    val activeLyricIdx = remember(lyrics, adjustedPosMs) {
+                        lyrics.indexOfLast { it.timeMs <= adjustedPosMs }
+                    }
+                    val currentLyricText = remember(lyrics, activeLyricIdx) {
+                        if (lyrics.isEmpty()) ""
+                        else if (activeLyricIdx >= 0) lyrics.getOrNull(activeLyricIdx)?.primaryText?.trim().orEmpty()
+                        else lyrics.firstOrNull()?.primaryText?.trim().orEmpty()
+                    }
+                    val nextLyricText = remember(lyrics, activeLyricIdx) {
+                        if (lyrics.isEmpty()) ""
+                        else if (activeLyricIdx >= 0) lyrics.getOrNull(activeLyricIdx + 1)?.primaryText?.trim().orEmpty()
+                        else lyrics.getOrNull(1)?.primaryText?.trim().orEmpty()
+                    }
+                    val lyricPrimaryColor = if (spec.isDark) spec.ink else Color(0xFF1E1D1B)
+                    val lyricSecondaryColor = if (spec.isDark) spec.ink2 else Color(0xFF7E7A72)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onOpenLyrics,
+                            )
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (lyrics.isEmpty()) {
+                            Text(
+                                text = "纯音乐 / 暂无歌词",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = lyricSecondaryColor.copy(alpha = 0.52f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = Pair(currentLyricText, nextLyricText),
+                                transitionSpec = {
+                                    (slideInVertically(tween(240)) { it / 2 } + fadeIn(tween(220)))
+                                        .togetherWith(slideOutVertically(tween(200)) { -it / 2 } + fadeOut(tween(180)))
+                                },
+                                label = "braunInlineLyrics",
+                            ) { (curr, next) ->
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                                ) {
+                                    Text(
+                                        text = curr.ifBlank { "♪" },
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = lyricPrimaryColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    if (next.isNotBlank()) {
+                                        Text(
+                                            text = next,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            color = lyricSecondaryColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 14.dp, bottom = 11.dp, top = 4.dp),
+                            .padding(start = 20.dp, end = 18.dp, bottom = 12.dp, top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -1576,75 +1640,91 @@ fun ModularTurntablePlayerScreen(
                             )
                         }
                     }
-                }
 
-                // Machined Groove Seam between Platter Well & Control Deck
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Box(modifier = Modifier.fillMaxWidth().height(1.2.dp).background(seamDarkColor))
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(seamHighlight))
-                }
+                    // 100% Full-Width CNC Machined Groove Seam
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(seamDarkColor))
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(seamHighlight))
+                    }
 
-                // Tier 2: Control Deck (Milled Fader + 5-Control Tactile Transport Row)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(deckBrush)
-                        .modularBrushedMetal(spec)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(13.dp),
-                ) {
-                    ModularLinearFader(
-                        positionMs = playerState.positionMs,
-                        durationMs = playerState.durationMs,
-                        onSeekTo = onSeekTo,
-                        spec = spec,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(13.dp),
                     ) {
-                        ModularRoundButton(onClick = onToggleShuffle, spec = spec, size = 38.dp) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shuffle,
-                                contentDescription = "随机播放",
-                                tint = if (playerState.shuffleEnabled) spec.orange else spec.ink,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        ModularRoundButton(onClick = onSkipPrevious, spec = spec, size = 38.dp) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipPrevious,
-                                contentDescription = "上一首",
-                                tint = spec.ink,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        ModularRoundButton(onClick = onTogglePlayPause, spec = spec, size = 46.dp) {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "播放/暂停",
-                                tint = spec.ink,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                        ModularRoundButton(onClick = onSkipNext, spec = spec, size = 38.dp) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "下一首",
-                                tint = spec.ink,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        ModularOrangePillButton(
-                            label = "LOAD",
-                            onClick = { showAlbumCrateDrawer = !showAlbumCrateDrawer },
+                        ModularLinearFader(
+                            positionMs = playerState.positionMs,
+                            durationMs = playerState.durationMs,
+                            onSeekTo = onSeekTo,
                             spec = spec,
+                            modifier = Modifier.fillMaxWidth(),
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ModularRoundButton(onClick = onToggleShuffle, spec = spec, size = 38.dp) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shuffle,
+                                    contentDescription = "随机播放",
+                                    tint = if (playerState.shuffleEnabled) spec.orange else spec.ink,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            ModularRoundButton(onClick = onSkipPrevious, spec = spec, size = 38.dp) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    contentDescription = "上一首",
+                                    tint = spec.ink,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            ModularRoundButton(onClick = onTogglePlayPause, spec = spec, size = 46.dp) {
+                                Icon(
+                                    imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "播放/暂停",
+                                    tint = spec.ink,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            ModularRoundButton(onClick = onSkipNext, spec = spec, size = 38.dp) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "下一首",
+                                    tint = spec.ink,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            ModularOrangePillButton(
+                                label = "LOAD",
+                                onClick = { showAlbumCrateDrawer = !showAlbumCrateDrawer },
+                                spec = spec,
+                            )
+                        }
                     }
                 }
+            }
+
+            if (isWideLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    platterStage(Modifier.fillMaxHeight().weight(1.05f))
+                    Row(modifier = Modifier.fillMaxHeight().padding(vertical = 12.dp)) {
+                        Box(modifier = Modifier.fillMaxHeight().width(1.dp).background(seamDarkColor))
+                        Box(modifier = Modifier.fillMaxHeight().width(1.dp).background(seamHighlight))
+                    }
+                    controlDeckSection(Modifier.fillMaxHeight().weight(1f))
+                }
+            } else {
+                platterStage(Modifier.fillMaxWidth().weight(1f))
+                controlDeckSection(Modifier.fillMaxWidth())
             }
         }
 
@@ -1713,6 +1793,7 @@ fun ModularTurntablePlayerScreen(
                         indication = null,
                         enabled = true,
                     ) {}
+                    .navigationBarsPadding()
                     .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 18.dp),
             ) {
                 // Recessed milled drawer grip handle
@@ -1921,6 +2002,23 @@ fun ModularTurntablePlayerScreen(
                             .background(Brush.horizontalGradient(listOf(Color.Transparent, bayFadeColor))),
                     )
                 }
+                val focusedAlbum = crateAlbums.getOrNull(centeredBayIdx)
+                if (focusedAlbum != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (focusedAlbum.artist.isNotBlank()) "${focusedAlbum.name} · ${focusedAlbum.artist}" else focusedAlbum.name,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = spec.ink2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                    )
+                }
             }
         }
     }
@@ -2002,7 +2100,16 @@ fun ModularMiniPlayerBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, spec.chassis.copy(alpha = 0.92f), spec.chassis),
+                ),
+            )
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
+    ) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
             .height(58.dp)
             .shadow(6.dp, RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
@@ -2045,7 +2152,7 @@ fun ModularMiniPlayerBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${song.artist} · ${formatDuration(playerState.positionMs)} / ${formatDuration(playerState.durationMs)}",
+                    text = "${song.artist} · ${formatDuration(playerState.positionMs)}",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     color = spec.ink2,
@@ -2077,5 +2184,6 @@ fun ModularMiniPlayerBar(
                 .height(2.dp)
                 .background(spec.orange),
         )
+    }
     }
 }

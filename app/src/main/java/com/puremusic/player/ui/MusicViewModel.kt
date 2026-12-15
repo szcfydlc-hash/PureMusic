@@ -432,6 +432,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptySet(),
     )
 
+    val customScanFolders: StateFlow<Set<String>> = playlistRepository.customScanFoldersFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptySet(),
+    )
+
     val minDurationFilter: StateFlow<MinDurationFilter> = playlistRepository.minDurationFilterFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -597,6 +603,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     val equalizerState: StateFlow<EqualizerState> = AudioEqualizerManager.state
     val sleepTimerRemainingMs: StateFlow<Long?> = sleepTimerManager.remainingMs
+    val sleepStopAfterCurrentTrack: StateFlow<Boolean> = sleepTimerManager.stopAfterCurrentTrack
 
     private val _customFontName = MutableStateFlow<String?>(null)
     val customFontName: StateFlow<String?> = _customFontName.asStateFlow()
@@ -639,6 +646,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (sleepTimerManager.stopAfterCurrentTrack.value &&
+                (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+            ) {
+                sleepTimerManager.cancel()
+                mediaController?.pause()
+                Toast.makeText(getApplication(), "本首已播完，已自动暂停", Toast.LENGTH_SHORT).show()
+                syncPlayerSnapshot()
+                persistCurrentPlayback()
+                return
+            }
             val newId = mediaItem?.mediaId?.toLongOrNull()
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && _singleRepeatRemaining.value > 0) {
                 consumeSingleRepeatPass()
@@ -653,6 +670,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED && sleepTimerManager.stopAfterCurrentTrack.value) {
+                sleepTimerManager.cancel()
+                Toast.makeText(getApplication(), "本首已播完，已自动暂停", Toast.LENGTH_SHORT).show()
+            }
             syncPlayerSnapshot()
         }
 
@@ -773,7 +794,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun loadLibrary() {
         viewModelScope.launch {
             _isLoading.value = true
-            val loaded = runCatching { musicRepository.loadLocalSongs(cueSupportEnabled.value) }.getOrDefault(emptyList())
+            val loaded = runCatching {
+                musicRepository.loadLocalSongs(cueSupportEnabled.value, customScanFolders.value)
+            }.getOrDefault(emptyList())
             _rawSongs.value = loaded
             _isLoading.value = false
             syncPlayerSnapshot()
@@ -788,7 +811,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val loaded = runCatching { musicRepository.triggerMediaScanAndLoad() }.getOrDefault(emptyList())
             _rawSongs.value = loaded
             val visibleCount = loaded.count {
-                it.folderPath !in excludedFolders.value && it.durationMs >= minDurationFilter.value.minMs
+                it.folderPath !in excludedFolders.value && (it.durationMs == 0L || it.durationMs >= minDurationFilter.value.minMs)
             }
             _scanStatus.value = ScanStatus(
                 isScanning = false,
@@ -1059,6 +1082,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startSleepAfterCurrentTrack() {
+        sleepTimerManager.setStopAfterCurrentTrack(true)
+        Toast.makeText(getApplication(), "已设定：播放完本首后自动暂停", Toast.LENGTH_SHORT).show()
+    }
+
     fun cancelSleepTimer() = sleepTimerManager.cancel()
 
     fun setEqualizerEnabled(enabled: Boolean) = AudioEqualizerManager.setEnabled(enabled)
@@ -1236,7 +1264,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setCueSupportEnabled(enabled: Boolean) {
         viewModelScope.launch {
             playlistRepository.setCueSupportEnabled(enabled)
-            val loaded = runCatching { musicRepository.loadLocalSongs(enabled) }.getOrDefault(emptyList())
+            val loaded = runCatching {
+                musicRepository.loadLocalSongs(enabled, customScanFolders.value)
+            }.getOrDefault(emptyList())
             if (loaded.isNotEmpty()) {
                 _rawSongs.value = loaded
             }
@@ -1346,6 +1376,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFolderExcluded(folderPath: String) {
         viewModelScope.launch { playlistRepository.toggleFolderExcluded(folderPath) }
+    }
+
+    fun addCustomScanFolder(folderUriOrPath: String) {
+        viewModelScope.launch {
+            playlistRepository.addCustomScanFolder(folderUriOrPath)
+            val loaded = runCatching {
+                musicRepository.loadLocalSongs(cueSupportEnabled.value, customScanFolders.value + folderUriOrPath)
+            }.getOrDefault(emptyList())
+            val apeCount = loaded.count { it.filePath.endsWith(".ape", ignoreCase = true) }
+            val tip = if (apeCount > 0) "已添加目录并扫描 ${loaded.size} 首歌曲（含 $apeCount 首 APE）"
+            else "已添加目录并扫描 ${loaded.size} 首歌曲"
+            Toast.makeText(getApplication(), tip, Toast.LENGTH_SHORT).show()
+            loadLibrary()
+        }
+    }
+
+    fun removeCustomScanFolder(folderPath: String) {
+        viewModelScope.launch {
+            playlistRepository.removeCustomScanFolder(folderPath)
+            loadLibrary()
+        }
     }
 
     fun setMinDurationFilter(filter: MinDurationFilter) {

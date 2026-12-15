@@ -382,6 +382,7 @@ private fun PureMusicApp(
         val folders by viewModel.folders.collectAsStateWithLifecycle()
         val allDiscoveredFolders by viewModel.allDiscoveredFolders.collectAsStateWithLifecycle()
         val excludedFolders by viewModel.excludedFolders.collectAsStateWithLifecycle()
+        val customScanFolders by viewModel.customScanFolders.collectAsStateWithLifecycle()
         val minDurationFilter by viewModel.minDurationFilter.collectAsStateWithLifecycle()
         val scanStatus by viewModel.scanStatus.collectAsStateWithLifecycle()
         val playlists by viewModel.playlists.collectAsStateWithLifecycle()
@@ -420,6 +421,7 @@ private fun PureMusicApp(
         val isScanningDuplicates by viewModel.isScanningDuplicates.collectAsStateWithLifecycle()
         var showSmartDedup by remember { mutableStateOf(false) }
         val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
+        val sleepStopAfterCurrentTrack by viewModel.sleepStopAfterCurrentTrack.collectAsStateWithLifecycle()
         val lyricSearchResults by viewModel.lyricSearchResults.collectAsStateWithLifecycle()
         val isSearchingLyrics by viewModel.isSearchingLyrics.collectAsStateWithLifecycle()
         val lyricSearchError by viewModel.lyricSearchError.collectAsStateWithLifecycle()
@@ -646,6 +648,9 @@ private fun PureMusicApp(
                         albumCount = albums.size,
                         allFolders = allDiscoveredFolders,
                         excludedFolders = excludedFolders,
+                        customScanFolders = customScanFolders,
+                        onAddCustomScanFolder = viewModel::addCustomScanFolder,
+                        onRemoveCustomScanFolder = viewModel::removeCustomScanFolder,
                         minDurationFilter = minDurationFilter,
                         scanStatus = scanStatus,
                         layoutMode = layoutMode,
@@ -860,6 +865,7 @@ private fun PureMusicApp(
                     isTabletLayout = isTabletLayout,
                     isFavorite = currentSong != null && currentSong.id in favoriteSongIds,
                     sleepTimerRemainingMs = sleepTimerRemainingMs,
+                    sleepStopAfterCurrentTrack = sleepStopAfterCurrentTrack,
                     onClose = { showNowPlaying = false },
                     onSelectSongFromWall = { selectedSong ->
                         val idx = allSongs.indexOfFirst { it.id == selectedSong.id }
@@ -1000,8 +1006,10 @@ private fun PureMusicApp(
         if (showSleepTimer) {
             SleepTimerDialog(
                 remainingMs = sleepTimerRemainingMs,
+                stopAfterCurrentTrack = sleepStopAfterCurrentTrack,
                 onDismiss = { showSleepTimer = false },
                 onSelectMinutes = viewModel::startSleepTimer,
+                onSelectStopAfterCurrentTrack = viewModel::startSleepAfterCurrentTrack,
                 onCancelTimer = viewModel::cancelSleepTimer,
             )
         }

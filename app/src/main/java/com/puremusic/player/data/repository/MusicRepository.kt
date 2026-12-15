@@ -68,7 +68,10 @@ class MusicRepository(private val context: Context) {
         loadLocalSongs()
     }
 
-    suspend fun loadLocalSongs(cueSupportEnabled: Boolean = true): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun loadLocalSongs(
+        cueSupportEnabled: Boolean = true,
+        customFolders: Set<String> = emptySet(),
+    ): List<Song> = withContext(Dispatchers.IO) {
         val songs = mutableListOf<Song>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -170,7 +173,124 @@ class MusicRepository(private val context: Context) {
                 )
             }
         }
+        // Dual-engine supplemental filesystem scan for .ape & MediaStore-missed lossless files
+        val supplemental = scanDirectAudioFiles(songs, customFolders)
+        if (supplemental.isNotEmpty()) {
+            songs.addAll(supplemental)
+        }
         if (cueSupportEnabled) CueSheetParser.expandSongsWithCue(songs) else songs
+    }
+
+    private val directScanExtensions = setOf("ape", "flac", "wav", "alac", "m4a", "mp3", "ogg", "opus", "aiff", "dsf", "dff")
+    private val trackPrefixRegex = Regex("""^\d{1,3}\s*[-._\s]\s*""")
+
+    private fun scanDirectAudioFiles(
+        existingSongs: List<Song>,
+        customFolders: Set<String>,
+    ): List<Song> {
+        val seenPaths = HashSet<String>(existingSongs.size * 2)
+        val candidateDirs = LinkedHashSet<File>()
+        existingSongs.forEach { s ->
+            if (s.filePath.isNotBlank()) {
+                seenPaths.add(s.filePath.lowercase())
+                File(s.filePath).parentFile?.takeIf { it.isDirectory }?.let { candidateDirs.add(it) }
+            }
+        }
+
+        // Default public audio roots
+        listOf(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+        ).filter { it.exists() && it.isDirectory }.forEach { candidateDirs.add(it) }
+
+        // User-added custom scan folders
+        customFolders.forEach { rawPath ->
+            val resolved = resolveFolderPath(rawPath)
+            val dir = File(resolved)
+            if (dir.exists() && dir.isDirectory) {
+                candidateDirs.add(dir)
+            }
+        }
+
+        val discovered = mutableListOf<Song>()
+        val visitedDirs = HashSet<String>()
+
+        fun walk(dir: File, depth: Int) {
+            if (depth > 6) return
+            val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (!visitedDirs.add(canonical)) return
+            val name = dir.name
+            if (name.startsWith(".") || canonical.contains("/Android/data", ignoreCase = true)) return
+
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                if (child.isDirectory) {
+                    walk(child, depth + 1)
+                } else if (child.isFile) {
+                    val ext = child.extension.lowercase()
+                    if (ext !in directScanExtensions) continue
+                    val absPath = child.absolutePath
+                    if (!seenPaths.add(absPath.lowercase())) continue
+                    if (child.length() < 16_384L) continue // skip tiny corrupted/empty stubs
+
+                    val rawBase = child.nameWithoutExtension.trim()
+                    val parentName = child.parentFile?.name?.trim().orEmpty().ifBlank { "本地音乐" }
+                    val parts = rawBase.split(" - ", limit = 2)
+                    val (artist, title) = if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                        parts[0].trim() to trackPrefixRegex.replace(parts[1].trim(), "").ifBlank { parts[1].trim() }
+                    } else {
+                        "未知歌手" to trackPrefixRegex.replace(rawBase, "").ifBlank { rawBase }
+                    }
+                    val folderPath = child.parentFile?.absolutePath ?: ""
+                    val stableId = (kotlin.math.abs(absPath.hashCode().toLong()) + 9_000_000_000L)
+                    val stableAlbumId = (kotlin.math.abs(folderPath.hashCode().toLong()) + 8_000_000_000L)
+                    val fileUri = Uri.fromFile(child)
+
+                    discovered.add(
+                        Song(
+                            id = stableId,
+                            title = title,
+                            artist = artist,
+                            album = parentName,
+                            albumId = stableAlbumId,
+                            durationMs = 0L,
+                            contentUri = fileUri,
+                            albumArtUri = fileUri,
+                            folderName = parentName,
+                            folderPath = folderPath,
+                            filePath = absPath,
+                            dateAddedSec = child.lastModified() / 1000L,
+                            genre = "",
+                        ),
+                    )
+                }
+            }
+        }
+
+        candidateDirs.forEach { walk(it, 0) }
+        return discovered
+    }
+
+    private fun resolveFolderPath(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("/")) return trimmed
+        val decoded = runCatching { Uri.decode(trimmed) }.getOrDefault(trimmed)
+        val treeIdx = decoded.indexOf("/tree/")
+        if (treeIdx >= 0) {
+            val docId = decoded.substring(treeIdx + 6)
+            if (docId.startsWith("primary:", ignoreCase = true)) {
+                val rel = docId.substringAfter(":")
+                return File(Environment.getExternalStorageDirectory(), rel).absolutePath
+            }
+            val colonIdx = docId.indexOf(':')
+            if (colonIdx > 0) {
+                val vol = docId.substring(0, colonIdx)
+                val rel = docId.substring(colonIdx + 1)
+                return "/storage/$vol/$rel"
+            }
+        }
+        return trimmed
     }
 
     fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> = when (order) {

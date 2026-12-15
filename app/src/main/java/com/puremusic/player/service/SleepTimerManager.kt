@@ -18,6 +18,9 @@ class SleepTimerManager {
     private val _remainingMs = MutableStateFlow<Long?>(null)
     val remainingMs: StateFlow<Long?> = _remainingMs.asStateFlow()
 
+    private val _stopAfterCurrentTrack = MutableStateFlow(false)
+    val stopAfterCurrentTrack: StateFlow<Boolean> = _stopAfterCurrentTrack.asStateFlow()
+
     fun start(minutes: Int, onFinished: () -> Unit) {
         cancel()
         if (minutes <= 0) return
@@ -37,9 +40,19 @@ class SleepTimerManager {
         }
     }
 
+    fun setStopAfterCurrentTrack(enabled: Boolean) {
+        if (enabled) {
+            cancel()
+            _stopAfterCurrentTrack.value = true
+        } else {
+            _stopAfterCurrentTrack.value = false
+        }
+    }
+
     fun cancel() {
         timerJob?.cancel()
         timerJob = null
         _remainingMs.value = null
+        _stopAfterCurrentTrack.value = false
     }
 }

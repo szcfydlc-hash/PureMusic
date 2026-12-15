@@ -1699,26 +1699,22 @@ private fun AlbumsTabContent(
                     )
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
-                        text = "${album.songs.size} 首",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.height(1.dp))
-                    Text(
                         text = album.name,
                         style = if (gridColumns >= 3) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 6.dp),
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = album.artist,
+                        text = if (album.songs.size > 1) "${album.artist} · ${album.songs.size} 首" else album.artist,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 6.dp),
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(

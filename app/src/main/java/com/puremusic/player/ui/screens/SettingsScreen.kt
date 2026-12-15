@@ -1,5 +1,10 @@
 package com.puremusic.player.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import com.puremusic.player.ui.theme.LocalLayoutDensity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -100,6 +105,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -148,6 +154,9 @@ fun SettingsScreen(
     albumCount: Int,
     allFolders: List<MusicFolder>,
     excludedFolders: Set<String>,
+    customScanFolders: Set<String> = emptySet(),
+    onAddCustomScanFolder: (String) -> Unit = {},
+    onRemoveCustomScanFolder: (String) -> Unit = {},
     minDurationFilter: MinDurationFilter,
     scanStatus: ScanStatus,
     layoutMode: LayoutMode,
@@ -251,7 +260,7 @@ fun SettingsScreen(
         else -> MaterialTheme.colorScheme.surface
     }
     val outlineColor = MaterialTheme.colorScheme.outline
-    val cardRadius = if (liquidGlassEnabled) 18.dp else 14.dp
+    val cardRadius = 14.dp
     val switchColors = SwitchDefaults.colors(
         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
         checkedTrackColor = MaterialTheme.colorScheme.primary,
@@ -260,6 +269,7 @@ fun SettingsScreen(
         uncheckedBorderColor = outlineColor,
     )
     var showAdvancedTypography by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -315,7 +325,7 @@ fun SettingsScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 6.dp,
-                    bottom = 24.dp + bottomContentPadding.calculateBottomPadding(),
+                    bottom = 96.dp + bottomContentPadding.calculateBottomPadding(),
                 ),
                 verticalArrangement = Arrangement.spacedBy(layoutDensity.sectionGapDp.dp),
             ) {
@@ -418,8 +428,8 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -429,9 +439,9 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 )
                                 .clickable {
                                     val nextStyle = if (isModularSkin) {
@@ -441,14 +451,14 @@ fun SettingsScreen(
                                     }
                                     onSelectBackgroundStyle(nextStyle)
                                 }
-                                .padding(vertical = 7.dp),
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = optLabel,
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -1310,8 +1320,16 @@ fun SettingsScreen(
                         }
                     },
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
+                SettingsActionIconRow(
+                    icon = Icons.Rounded.RestartAlt,
+                    label = "恢复默认外观",
+                    subtitle = "重置为宣纸书卷风默认排印",
+                    outlineColor = outlineColor,
+                    onClick = onResetAppearance,
+                )
             }
-
                     }
                 }
                 item(key = "sec_typography") {
@@ -1452,34 +1470,12 @@ fun SettingsScreen(
                     value = "已启用 $enabledCount / ${allFolders.size}",
                     onClick = { showFolderManagerDialog = true },
                 )
-                            SettingsDivider()
-                            SettingsActionRow(
-                                title = "导出 M3U8 歌单",
-                                subtitle = "通用播放列表格式",
-                                value = "导出",
-                                onClick = onExportM3u8,
-                            )
-                            SettingsDivider()
-                            SettingsActionRow(
-                                title = "导入 M3U8 歌单",
-                                subtitle = "匹配本地曲库",
-                                value = "导入",
-                                onClick = onImportM3u8,
-                            )
-                            SettingsDivider()
-                            SettingsActionRow(
-                                title = "全量备份",
-                                subtitle = "收藏与歌单 JSON",
-                                value = "备份",
-                                onClick = onExportBackupJson,
-                            )
-                            SettingsDivider()
-                            SettingsActionRow(
-                                title = "从备份恢复",
-                                subtitle = "导入 JSON 备份",
-                                value = "恢复",
-                                onClick = onImportBackupJson,
-                            )
+                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
+                SettingsListRow(
+                    label = "歌单导出与数据备份",
+                    value = "M3U8 / JSON",
+                    onClick = { showBackupDialog = true },
+                )
             }
 
                     }
@@ -1495,8 +1491,8 @@ fun SettingsScreen(
             ) {
                 SettingsActionIconRow(
                     icon = Icons.Rounded.Equalizer,
-                    label = "音频均衡器",
-                    subtitle = "10 段参量调校",
+                    label = "调音台均衡器",
+                    subtitle = "10 段浮点参量调校",
                     outlineColor = outlineColor,
                     onClick = onOpenEqualizer,
                 )
@@ -1504,7 +1500,7 @@ fun SettingsScreen(
                 SettingsActionIconRow(
                     icon = Icons.Rounded.Timer,
                     label = "睡眠定时关闭",
-                    subtitle = "倒计时自动暂停",
+                    subtitle = "倒计时或播完本首暂停",
                     outlineColor = outlineColor,
                     onClick = onOpenSleepTimer,
                 )
@@ -1642,32 +1638,7 @@ fun SettingsScreen(
                         checked = hapticEnabled,
                         onCheckedChange = onToggleHaptic,
                         colors = switchColors,
-                    )
-                }
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "极简车机模式",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "高对比大字盲操",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = carModeEnabled,
-                        onCheckedChange = onToggleCarMode,
-                        colors = switchColors,
+                        modifier = Modifier.scale(0.86f),
                     )
                 }
                 HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
@@ -1694,16 +1665,9 @@ fun SettingsScreen(
                         checked = keepScreenOn,
                         onCheckedChange = onToggleKeepScreenOn,
                         colors = switchColors,
+                        modifier = Modifier.scale(0.86f),
                     )
                 }
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                SettingsActionIconRow(
-                    icon = Icons.Rounded.RestartAlt,
-                    label = "恢复默认外观",
-                    subtitle = "重置为宣纸书卷风默认排印",
-                    outlineColor = outlineColor,
-                    onClick = onResetAppearance,
-                )
             }
                     }
                 }
@@ -1742,11 +1706,11 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "回归音乐本身。纯粹、克制、安静陪伴每一张本地唱片。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(
@@ -1765,6 +1729,64 @@ fun SettingsScreen(
             }
         }
         }
+    }
+
+    if (showBackupDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackupDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(14.dp),
+            title = { Text("歌单导出与数据备份", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SettingsActionRow(
+                        title = "导出 M3U8 歌单",
+                        subtitle = "通用播放列表格式",
+                        value = "导出",
+                        onClick = {
+                            showBackupDialog = false
+                            onExportM3u8()
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsActionRow(
+                        title = "导入 M3U8 歌单",
+                        subtitle = "匹配本地曲库",
+                        value = "导入",
+                        onClick = {
+                            showBackupDialog = false
+                            onImportM3u8()
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsActionRow(
+                        title = "全量备份",
+                        subtitle = "收藏与歌单 JSON",
+                        value = "备份",
+                        onClick = {
+                            showBackupDialog = false
+                            onExportBackupJson()
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsActionRow(
+                        title = "从备份恢复",
+                        subtitle = "导入 JSON 备份",
+                        value = "恢复",
+                        onClick = {
+                            showBackupDialog = false
+                            onImportBackupJson()
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBackupDialog = false }) {
+                    Text("关闭")
+                }
+            },
+        )
     }
 
     if (showAppFontDialog) {
@@ -1820,7 +1842,10 @@ fun SettingsScreen(
         FolderManagerDialog(
             allFolders = allFolders,
             excludedFolders = excludedFolders,
+            customScanFolders = customScanFolders,
             onToggleFolderExcluded = onToggleFolderExcluded,
+            onAddCustomScanFolder = onAddCustomScanFolder,
+            onRemoveCustomScanFolder = onRemoveCustomScanFolder,
             onDismiss = { showFolderManagerDialog = false },
         )
     }
@@ -2144,9 +2169,27 @@ private fun SettingsActionIconRow(
 private fun FolderManagerDialog(
     allFolders: List<MusicFolder>,
     excludedFolders: Set<String>,
+    customScanFolders: Set<String> = emptySet(),
     onToggleFolderExcluded: (String) -> Unit,
+    onAddCustomScanFolder: (String) -> Unit = {},
+    onRemoveCustomScanFolder: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val ctx = LocalContext.current
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            onAddCustomScanFolder(treeUri.toString())
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -2154,20 +2197,58 @@ private fun FolderManagerDialog(
         shape = RoundedCornerShape(12.dp),
         title = { Text("管理扫描文件夹", fontWeight = FontWeight.SemiBold) },
         text = {
-            if (allFolders.isEmpty()) {
-                Text(
-                    text = "暂未发现音频文件夹，请先点击“立即重新扫描本地音频”。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (customScanFolders.isNotEmpty()) {
+                    Text(
+                        text = "已手动添加目录（支持直接扫描 APE / 无损）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    customScanFolders.forEach { raw ->
+                        val display = runCatching { Uri.decode(raw).substringAfter("/tree/").replace("primary:", "/内部存储/") }
+                            .getOrDefault(raw)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = display,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            Text(
+                                text = "移除",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { onRemoveCustomScanFolder(raw) },
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outline)
+                }
+                if (allFolders.isEmpty()) {
+                    Text(
+                        text = "暂未发现音频文件夹，可点击下方“+ 添加文件夹”手动指定目录。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
                     allFolders.forEach { folder ->
                         val included = folder.path !in excludedFolders
                         Row(
@@ -2207,6 +2288,11 @@ private fun FolderManagerDialog(
                         }
                     }
                 }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { folderPicker.launch(null) }) {
+                Text("+ 添加文件夹", fontWeight = FontWeight.SemiBold)
             }
         },
         confirmButton = {

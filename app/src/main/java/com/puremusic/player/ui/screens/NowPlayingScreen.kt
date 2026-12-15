@@ -191,6 +191,7 @@ fun NowPlayingScreen(
     isTabletLayout: Boolean,
     isFavorite: Boolean,
     sleepTimerRemainingMs: Long?,
+    sleepStopAfterCurrentTrack: Boolean = false,
     onClose: () -> Unit,
     onSelectSongFromWall: (Song) -> Unit,
     onPlayAlbum: (Album) -> Unit = {},
@@ -516,6 +517,8 @@ fun NowPlayingScreen(
                                 albums = albums,
                                 playerState = playerState,
                                 audioSpec = audioSpec,
+                                lyrics = lyrics,
+                                adjustedPosMs = adjustedPosMs,
                                 spectrumStyle = spectrumStyle,
                                 dynamicAccent = animatedAccent,
                                 isFavorite = isFavorite,
@@ -550,6 +553,7 @@ fun NowPlayingScreen(
                                     onDismiss = { moreMenuExpanded = false },
                                     song = song,
                                     sleepTimerRemainingMs = sleepTimerRemainingMs,
+                                    sleepStopAfterCurrentTrack = sleepStopAfterCurrentTrack,
                                     onAddToPlaylist = onAddToPlaylist,
                                     onOpenCoverSearch = onOpenCoverSearch,
                                     onOpenLyricsSearch = onOpenLyricsSearch,
@@ -925,12 +929,14 @@ fun NowPlayingScreen(
                                     onDismiss = { moreMenuExpanded = false },
                                     song = song,
                                     sleepTimerRemainingMs = sleepTimerRemainingMs,
+                                    sleepStopAfterCurrentTrack = sleepStopAfterCurrentTrack,
                                     onAddToPlaylist = onAddToPlaylist,
                                     onOpenCoverSearch = onOpenCoverSearch,
                                     onOpenLyricsSearch = onOpenLyricsSearch,
                                     onOpenSleepTimer = onOpenSleepTimer,
                                     onToggleCarMode = onToggleCarMode,
                                     onOpenSettings = onOpenSettings,
+                                    onOpenEqualizer = onOpenEqualizer,
                                 )
                             }
                         }
@@ -1129,6 +1135,7 @@ private fun NowPlayingMoreDropdown(
     onDismiss: () -> Unit,
     song: Song,
     sleepTimerRemainingMs: Long?,
+    sleepStopAfterCurrentTrack: Boolean = false,
     onAddToPlaylist: (Song) -> Unit,
     onOpenCoverSearch: (Song) -> Unit,
     onOpenLyricsSearch: (Song) -> Unit,
@@ -1175,10 +1182,10 @@ private fun NowPlayingMoreDropdown(
         DropdownMenuItem(
             text = {
                 Text(
-                    if (sleepTimerRemainingMs != null) {
-                        "睡眠定时 (${formatCountdown(sleepTimerRemainingMs)})"
-                    } else {
-                        "睡眠定时关闭"
+                    when {
+                        sleepTimerRemainingMs != null -> "睡眠定时 (${formatCountdown(sleepTimerRemainingMs)})"
+                        sleepStopAfterCurrentTrack -> "睡眠定时关闭 · 播完本首"
+                        else -> "睡眠定时关闭"
                     },
                 )
             },

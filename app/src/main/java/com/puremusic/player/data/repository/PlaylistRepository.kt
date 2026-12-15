@@ -96,6 +96,7 @@ class PlaylistRepository(private val context: Context) {
         val HOURLY_PLAYS_JSON = stringPreferencesKey("hourly_plays_json")
         val LYRIC_OFFSETS_JSON = stringPreferencesKey("lyric_offsets_json")
         val EXCLUDED_FOLDERS = stringSetPreferencesKey("excluded_folders")
+        val CUSTOM_SCAN_FOLDERS = stringSetPreferencesKey("custom_scan_folders")
         val MIN_DURATION_FILTER = stringPreferencesKey("min_duration_filter")
         val ACCENT_COLOR = stringPreferencesKey("accent_color")
         val SORT_ORDER = stringPreferencesKey("sort_order")
@@ -316,6 +317,10 @@ class PlaylistRepository(private val context: Context) {
 
     val excludedFoldersFlow: Flow<Set<String>> = context.pureMusicDataStore.data.map { prefs ->
         prefs[Keys.EXCLUDED_FOLDERS].orEmpty()
+    }
+
+    val customScanFoldersFlow: Flow<Set<String>> = context.pureMusicDataStore.data.map { prefs ->
+        prefs[Keys.CUSTOM_SCAN_FOLDERS].orEmpty()
     }
 
     val minDurationFilterFlow: Flow<MinDurationFilter> = context.pureMusicDataStore.data.map { prefs ->
@@ -740,6 +745,24 @@ class PlaylistRepository(private val context: Context) {
             val current = prefs[Keys.EXCLUDED_FOLDERS].orEmpty().toMutableSet()
             if (folderPath in current) current.remove(folderPath) else current.add(folderPath)
             prefs[Keys.EXCLUDED_FOLDERS] = current
+        }
+    }
+
+    suspend fun addCustomScanFolder(folderPath: String) {
+        val cleaned = folderPath.trim().trimEnd('/')
+        if (cleaned.isBlank()) return
+        context.pureMusicDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_SCAN_FOLDERS].orEmpty().toMutableSet()
+            current.add(cleaned)
+            prefs[Keys.CUSTOM_SCAN_FOLDERS] = current
+        }
+    }
+
+    suspend fun removeCustomScanFolder(folderPath: String) {
+        context.pureMusicDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_SCAN_FOLDERS].orEmpty().toMutableSet()
+            current.remove(folderPath)
+            prefs[Keys.CUSTOM_SCAN_FOLDERS] = current
         }
     }
 

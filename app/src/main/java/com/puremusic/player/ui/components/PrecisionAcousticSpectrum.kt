@@ -15,12 +15,15 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.puremusic.player.data.model.SpectrumStyle
+import com.puremusic.player.service.AudioSpectrumBus
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.abs
@@ -86,7 +89,9 @@ fun DrawScope.drawPrecisionAcousticSpectrum(
     val minSpanBound = minOf(6.dp.toPx(), maxSpanBound)
     val radialSpan = rawSpan.coerceIn(minSpanBound, maxSpanBound)
     val isMini = radialSpan < 26.dp.toPx()
-    val effectiveInk = if (isDark) inkColor else Color(0xFF111110)
+    val effectiveInk = if (isDark) inkColor else Color(0xFF1E1C1A)
+    @Suppress("NAME_SHADOWING")
+    val accentColor = if (isDark) accentColor else toLightMineralAccent(accentColor)
     val cx = center.x
     val cy = center.y
 
@@ -586,6 +591,27 @@ private fun buildSmoothChunk(
     path.lineTo(xs[endIdx], ys[endIdx])
 }
 
+/**
+ * Converts a dynamic album-art color into a low-value, desaturated mineral pigment
+ * for light mode (indigo / pine green / ochre / deep crimson) so it never looks neon or muddy
+ * on warm rice-paper or brushed aluminum backgrounds. Dark mode colors are untouched.
+ */
+fun toLightMineralAccent(source: Color): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(source.toArgb(), hsv)
+    val hue = hsv[0]
+    val sat = hsv[1]
+    if (sat < 0.08f) {
+        return Color(0xFF2B3A4A) // Refined deep slate mineral fallback for monochrome covers
+    }
+    hsv[0] = hue
+    hsv[1] = sat.coerceIn(0.38f, 0.64f)
+    // Yellow/chartreuse hues look muddy unless darkened slightly further into warm ochre/olive
+    val maxVal = if (hue in 40f..110f) 0.42f else 0.48f
+    hsv[2] = hsv[2].coerceIn(0.30f, maxVal)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
 @Composable
 fun VinylSeismographSpectrum(
     audioLevel: Float,
@@ -596,34 +622,17 @@ fun VinylSeismographSpectrum(
     accentColor: Color = if (isDarkTheme) Color(0xFFD87656) else Color(0xFFC67255),
     modifier: Modifier = Modifier,
 ) {
-    val sampleCount = 480
-    val mainBuf = remember { FloatArray(sampleCount) }
-    val ghostBuf = remember { FloatArray(sampleCount) }
-    val peakBuf = remember { FloatArray(sampleCount) }
-    val mainX = remember { FloatArray(sampleCount + 1) }
-    val mainY = remember { FloatArray(sampleCount + 1) }
-    val ghostX = remember { FloatArray(sampleCount + 1) }
-    val ghostY = remember { FloatArray(sampleCount + 1) }
-    val peakArr = remember { FloatArray(sampleCount + 1) }
-    val ghostPath = remember { Path() }
-    val segmentCount = 24
-    val segmentPaths = remember { Array(segmentCount) { Path() } }
-    var headIndex by remember { mutableIntStateOf(0) }
     var simTimeSec by remember { mutableFloatStateOf(0f) }
+    var smoothEnergy by remember { mutableFloatStateOf(0.18f) }
+    var frameTick by remember { mutableIntStateOf(0) }
+    val wavePath = remember { Path() }
 
     val currentAudioLevel by rememberUpdatedState(audioLevel)
-    val currentHighFreq by rememberUpdatedState(highFreqEnergy)
+    @Suppress("UNUSED_VARIABLE")
+    val unusedHighFreq = highFreqEnergy
 
     LaunchedEffect(isPlaying) {
         var lastNanos = 0L
-        var accum = 0f
-        var springPos = 0f
-        var springVel = 0f
-        var prevNormEnv = 0f
-        var agcPeak = 0.22f
-        var phaseA = 0f
-        var phaseB = 1.2f
-
         while (isActive) {
             withFrameNanos { frameNanos ->
                 val dt = if (lastNanos == 0L) 0.016f
@@ -631,66 +640,23 @@ fun VinylSeismographSpectrum(
                 lastNanos = frameNanos
                 if (isPlaying) {
                     simTimeSec += dt
+                    val liveBands = AudioSpectrumBus.bands.value
+                    val liveBeat = AudioSpectrumBus.beatEnergy.value.coerceIn(0f, 1f)
+                    val (liveLevel, _) = computeSeismographAudioLevels(liveBands, true, 1f)
+                    val target = (maxOf(liveLevel, currentAudioLevel * 0.6f) * 0.78f + liveBeat * 0.45f).coerceIn(0.08f, 1.0f)
+                    val alpha = if (target > smoothEnergy) 0.42f else 0.12f
+                    smoothEnergy += (target - smoothEnergy) * alpha
+                } else {
+                    smoothEnergy *= 0.88f
                 }
-                accum += dt
-
-                // ~42ms/sample matching HTML preview cadence
-                while (accum >= 0.042f) {
-                    accum -= 0.042f
-                    headIndex = (headIndex + 1) % sampleCount
-                    if (isPlaying) {
-                        val rawEnv = currentAudioLevel.coerceIn(0f, 1f)
-                        val rawHf = currentHighFreq.coerceIn(0f, 1f)
-
-                        // Real-music dynamic AGC so ballads & rock alike reach lush 0.35..0.95 wave sweep
-                        if (rawEnv > agcPeak) {
-                            agcPeak += (rawEnv - agcPeak) * 0.32f
-                        } else {
-                            agcPeak += (maxOf(0.16f, rawEnv) - agcPeak) * 0.035f
-                        }
-                        val normEnv = (rawEnv / maxOf(0.16f, agcPeak)).coerceIn(0.18f, 1.0f)
-                        val normHf = (rawHf / maxOf(0.14f, agcPeak * 0.9f)).coerceIn(0.15f, 1.0f)
-
-                        val transient = (normEnv - prevNormEnv).coerceAtLeast(0f)
-                        prevNormEnv += (normEnv - prevNormEnv) * 0.34f
-
-                        phaseA += 0.45f + normEnv * 0.65f + normHf * 0.32f
-                        phaseB += 0.19f + normHf * 0.25f
-
-                        val drive = (transient * 5.2f + normEnv.pow(1.25f) * 0.88f) * sin(phaseA.toDouble()).toFloat()
-                        val stiffness = 0.32f + normHf * 0.16f
-                        val damping = 0.78f - normEnv * 0.06f
-                        springVel = springVel * damping + (drive - springPos * stiffness)
-                        springPos += springVel
-
-                        val melodicSwell = sin((phaseB * 0.64f).toDouble()).toFloat() * (0.16f + normEnv * 0.18f)
-                        val primaryWave = tanh((springPos * 1.25f).toDouble()).toFloat() * (0.54f + normEnv * 0.46f)
-                        val microTremor = (
-                            sin((phaseA * 2.1f + phaseB).toDouble()).toFloat() * 0.6f +
-                                cos((phaseA * 3.4f).toDouble()).toFloat() * 0.4f
-                            ) * (0.05f + normHf * 0.15f * normEnv)
-
-                        val sample = (melodicSwell + primaryWave + microTremor).coerceIn(-1.0f, 1.0f)
-                        mainBuf[headIndex] = sample
-
-                        val prevIdx = (headIndex - 3 + sampleCount) % sampleCount
-                        ghostBuf[headIndex] = ghostBuf[prevIdx] * 0.58f + (melodicSwell * 1.25f - primaryWave * 0.40f) * 0.42f
-                        peakBuf[headIndex] = abs(sample).coerceIn(0f, 1f)
-                    } else {
-                        springVel *= 0.85f
-                        springPos *= 0.88f
-                        mainBuf[headIndex] = springPos * 0.25f
-                        ghostBuf[headIndex] *= 0.88f
-                        peakBuf[headIndex] = 0f
-                    }
-                }
+                frameTick++
             }
         }
     }
 
-    val inkColor = if (isDarkTheme) Color(0xFFEAE4D9) else Color(0xFF201F1D)
-    val needleColor = accentColor
-    val starColor = if (isDarkTheme) Color(0xFFFFF8EE) else accentColor
+    val inkColor = if (isDarkTheme) Color(0xFFEFEAE0) else Color(0xFF1E1C1A)
+    val needleColor = if (isDarkTheme) accentColor else toLightMineralAccent(accentColor)
+    val waveColor = if (isDarkTheme) inkColor.copy(alpha = 0.90f) else needleColor.copy(alpha = 0.92f)
 
     Spacer(
         modifier = modifier.drawWithCache {
@@ -698,144 +664,91 @@ fun VinylSeismographSpectrum(
             val safeVinylR = vinylRadiusPx.coerceAtLeast(16f)
             val availOut = (minOf(size.width, size.height) / 2f - 2.dp.toPx() - safeVinylR).coerceAtLeast(18.dp.toPx())
 
-            // Full-span proportions matching preview_seismograph_upgrade.html Scheme 2 1:1
-            val innerRingR = safeVinylR + availOut * 0.12f
-            val baseR = safeVinylR + availOut * 0.54f
-            val outerRingR = safeVinylR + availOut * 0.96f
-            val maxAmplitudePx = availOut * 0.42f
-            val hairlinePx = 0.65.dp.toPx()
-            val ghostStrokePx = 0.85.dp.toPx()
-            val ghostEnd = (sampleCount * 0.78f).toInt()
-            val cometEnd = (sampleCount * 0.10f).toInt()
-            val starEnd = (sampleCount * 0.48f).toInt()
-            val chunkLen = sampleCount / segmentCount
+            val baseR = safeVinylR + availOut * 0.48f
+            val maxAmplitudePx = availOut * 0.34f
+            val tickR = safeVinylR + availOut * 0.94f
+            val hairlinePx = 0.55.dp.toPx()
+            val waveStrokePx = 0.82.dp.toPx()
+            val haloStrokePx = 1.9.dp.toPx()
+            val steps = 320
 
             onDrawBehind {
-                // 1. 方案二 · 宣纸双墨流光：极简双细轨大留白
-                drawCircle(
-                    color = inkColor.copy(alpha = 0.12f),
-                    radius = innerRingR,
-                    center = center,
-                    style = Stroke(width = hairlinePx),
-                )
-                drawCircle(
-                    color = inkColor.copy(alpha = 0.14f),
-                    radius = outerRingR,
-                    center = center,
-                    style = Stroke(width = hairlinePx),
-                )
-
-                // 2. 构建公转主墨波、滞后回声副波与瞬时能量数组
-                val curHead = headIndex
+                @Suppress("UNUSED_EXPRESSION")
+                frameTick
                 val curTime = simTimeSec
-                val headAngleRad = -PI / 2.0 + ((curTime * 0.34) % (2.0 * PI))
+                val energy = smoothEnergy.coerceIn(0f, 1f)
+                val liveBeat = AudioSpectrumBus.beatEnergy.value.coerceIn(0f, 1f)
 
-                for (i in 0..sampleCount) {
-                    val step = i % sampleCount
-                    val angleRad = headAngleRad - (step.toDouble() / sampleCount) * (2.0 * PI)
-                    val bufIdx = (curHead - step + sampleCount) % sampleCount
-                    val progress = step.toFloat() / sampleCount
-
-                    val win = when {
-                        progress < 0.58f -> 1f
-                        progress < 0.82f -> {
-                            val t = (progress - 0.58f) / 0.24f
-                            0.5f * (1f + cos((t * PI).toDouble()).toFloat())
-                        }
-                        else -> 0f
-                    }
-                    val restBreath = if (progress >= 0.76f && isPlaying) {
-                        sin((step * 0.35f + curTime * 1.4f).toDouble()).toFloat() * 0.010f
-                    } else {
-                        0f
-                    }
-
-                    val rMain = baseR + (mainBuf[bufIdx] * win + restBreath) * maxAmplitudePx
-                    val rGhost = baseR + (ghostBuf[bufIdx] * win * 0.85f) * maxAmplitudePx
-                    val cosA = cos(angleRad).toFloat()
-                    val sinA = sin(angleRad).toFloat()
-
-                    mainX[i] = center.x + cosA * rMain
-                    mainY[i] = center.y + sinA * rMain
-                    ghostX[i] = center.x + cosA * rGhost
-                    ghostY[i] = center.y + sinA * rGhost
-                    peakArr[i] = peakBuf[bufIdx] * win
-                }
-
-                // 3. 滞后专辑色柔焦回声副波
-                buildSmoothChunk(ghostPath, ghostX, ghostY, 0, ghostEnd)
-                drawPath(
-                    path = ghostPath,
-                    color = needleColor.copy(alpha = 0.22f),
-                    style = Stroke(width = ghostStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                // 1. 极细基线圆
+                drawCircle(
+                    color = inkColor.copy(alpha = if (isDarkTheme) 0.10f else 0.11f),
+                    radius = baseR,
+                    center = center,
+                    style = Stroke(width = hairlinePx),
                 )
 
-                // 4. 写针后方 28° 柔和流光彗尾
-                for (i in 0 until cometEnd) {
-                    val fade = 1f - i.toFloat() / cometEnd
+                // 2. 外圈 72 道精密钟表刻度（12 点位红宝石主题色锚点）
+                for (k in 0 until 72) {
+                    val a = -PI / 2.0 + (k.toDouble() / 72.0) * (2.0 * PI)
+                    val is12 = k == 0
+                    val isMaj = k % 6 == 0
+                    val tickLen = when {
+                        is12 -> 5.0.dp.toPx()
+                        isMaj -> 4.0.dp.toPx()
+                        else -> 2.0.dp.toPx()
+                    }
+                    val cA = cos(a).toFloat()
+                    val sA = sin(a).toFloat()
                     drawLine(
-                        color = needleColor.copy(alpha = (fade * 0.28f).coerceIn(0f, 0.32f)),
-                        start = Offset(mainX[i], mainY[i]),
-                        end = Offset(mainX[i + 1], mainY[i + 1]),
-                        strokeWidth = (5.8f * fade).coerceAtLeast(0.6f).dp.toPx(),
+                        color = if (is12) needleColor else inkColor.copy(alpha = if (isMaj) 0.36f else 0.14f),
+                        start = Offset(center.x + cA * (tickR - tickLen), center.y + sA * (tickR - tickLen)),
+                        end = Offset(center.x + cA * tickR, center.y + sA * tickR),
+                        strokeWidth = if (is12) 1.25.dp.toPx() else hairlinePx,
                         cap = StrokeCap.Round,
                     )
                 }
 
-                // 5. 24 段宣纸双墨渐变主波（笔锋粗细随实时音能呼吸，前段融专辑主色、中后段归沉静墨色）
-                for (s in 0 until segmentCount) {
-                    val i0 = s * chunkLen
-                    val i1 = if (s == segmentCount - 1) sampleCount else (s + 1) * chunkLen
-                    val midIdx = (i0 + i1) / 2
-                    val midProg = midIdx.toFloat() / sampleCount
-                    val segEnergy = peakArr[midIdx]
-
-                    val alpha = if (midProg < 0.64f) (0.96f - midProg * 0.60f) else 0.22f
-                    val brushW = (0.75f + segEnergy * 2.0f * (1f - midProg * 0.68f)).dp.toPx()
-                    val segColor = when {
-                        s < 7 -> needleColor
-                        s < 10 -> androidx.compose.ui.graphics.lerp(needleColor, inkColor, (s - 6) / 4f)
-                        else -> inkColor
-                    }
-
-                    val segPath = segmentPaths[s]
-                    buildSmoothChunk(segPath, mainX, mainY, i0, i1)
-                    drawPath(
-                        path = segPath,
-                        color = segColor.copy(alpha = alpha),
-                        style = Stroke(width = brushW, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
+                // 3. 高精密示波器谐振载波包络（320 密纹采样）
+                val headAngleRad = -PI / 2.0 + ((curTime * 0.42) % (2.0 * PI))
+                wavePath.reset()
+                for (i in 0..steps) {
+                    val p = i.toFloat() / steps
+                    val a = headAngleRad - p.toDouble() * (2.0 * PI)
+                    val win = if (p < 0.65f) sin(((p / 0.65f) * PI).toDouble()).toFloat() else 0.05f
+                    val carrier = sin((i * 1.15f + curTime * 18f).toDouble()).toFloat() *
+                        cos((i * 0.28f - curTime * 4f).toDouble()).toFloat()
+                    val r = baseR + carrier * maxAmplitudePx * (0.24f + energy * 0.86f) * win
+                    val x = center.x + cos(a).toFloat() * r
+                    val y = center.y + sin(a).toFloat() * r
+                    if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
                 }
 
-                // 6. 强拍波峰纤巧微光星点
-                val starR = 1.45.dp.toPx()
-                for (i in 4 until starEnd step 5) {
-                    if (peakArr[i] > 0.45f) {
-                        drawCircle(
-                            color = starColor.copy(alpha = 0.88f),
-                            radius = starR,
-                            center = Offset(mainX[i], mainY[i]),
-                        )
-                    }
-                }
+                // 底层极淡主题色微光衬底
+                drawPath(
+                    path = wavePath,
+                    color = needleColor.copy(alpha = if (isDarkTheme) 0.16f else 0.16f),
+                    style = Stroke(width = haloStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                // 主精密示波器细线
+                drawPath(
+                    path = wavePath,
+                    color = waveColor,
+                    style = Stroke(width = waveStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
 
-                // 7. 流光公转写针（柔和呼吸光晕 + 实心专辑色针尖 + 暖白高光芯）
-                val needleCenter = Offset(mainX[0], mainY[0])
-                val pulseScale = 1f + currentAudioLevel.coerceIn(0f, 1f) * 0.35f
+                // 4. 红宝石写针
+                val hx = center.x + cos(headAngleRad).toFloat() * baseR
+                val hy = center.y + sin(headAngleRad).toFloat() * baseR
+                val headCenter = Offset(hx, hy)
                 drawCircle(
-                    color = needleColor.copy(alpha = 0.20f),
-                    radius = 9.0.dp.toPx() * pulseScale,
-                    center = needleCenter,
+                    color = needleColor.copy(alpha = 0.22f),
+                    radius = (5.2f + liveBeat * 2.4f).dp.toPx(),
+                    center = headCenter,
                 )
                 drawCircle(
                     color = needleColor,
-                    radius = 3.1.dp.toPx(),
-                    center = needleCenter,
-                )
-                drawCircle(
-                    color = Color(0xFFFFF9F2),
-                    radius = 1.1.dp.toPx(),
-                    center = needleCenter,
+                    radius = 2.2.dp.toPx(),
+                    center = headCenter,
                 )
             }
         },
@@ -860,6 +773,8 @@ fun VinylHorologyVernierSpectrum(
     modifier: Modifier = Modifier,
 ) {
     val ringCount = 22
+    @Suppress("NAME_SHADOWING")
+    val accentColor = if (isDarkTheme) accentColor else toLightMineralAccent(accentColor)
     val angularSteps = 96
     val maxPulses = 4
     val ringPathsA = remember { Array(ringCount) { Path() } }
