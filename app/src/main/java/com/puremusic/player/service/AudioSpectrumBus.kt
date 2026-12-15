@@ -271,6 +271,8 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
         return supported
     }
 
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
     override fun onFlush() {
         super.onFlush()
         BiquadEqEngine.resetState()

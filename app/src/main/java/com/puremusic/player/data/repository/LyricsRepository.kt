@@ -13,7 +13,7 @@ import java.nio.charset.Charset
 
 class LyricsRepository(private val context: Context) {
 
-    private val timeTagRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+    fun parseLrc(raw: String): List<LyricLine> = Companion.parseLrc(raw)
 
     suspend fun loadLyricsForSong(song: Song): List<LyricLine> = withContext(Dispatchers.IO) {
         val customFile = File(File(context.filesDir, "custom_lyrics"), "song_${song.id}.lrc")
@@ -274,6 +274,9 @@ class LyricsRepository(private val context: Context) {
         }
     }.getOrNull()
 
+    companion object {
+        private val timeTagRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+
     private fun decodeHtmlEntities(input: String): String {
         var s = input
         if (s.contains('&')) {
@@ -466,3 +469,4 @@ class LyricsRepository(private val context: Context) {
         return stripLeadingLrcMetadata(parsed)
     }
 }
+    }

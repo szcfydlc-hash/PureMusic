@@ -664,7 +664,6 @@ class OnlineMetadataRepository(private val context: Context) {
                 }
 
             val results = mutableListOf<AiMetadataSuggestion>()
-            val needOnline = mutableListOf<Song>()
 
             // Step 1: Smart filename/folder parsing + zero-network local inference
             val needOnline = mutableListOf<Song>()
@@ -928,24 +927,16 @@ class OnlineMetadataRepository(private val context: Context) {
                 }.toMap()
             }
 
-            val sysPrompt = "You are a strict, high-precision Chinese music metadata archivist.
-" +
-                "For each song line (id|title|artist|album|currentGenre|verifiedHints), output a JSON array of objects: {id, artist, album, genre}.
-" +
-                "STRICT ACCURACY RULES:
-" +
-                "1. genre MUST be one of [流行, 摇滚, R&B, 爵士, 古典, 电子, 民谣, 说唱, OST, 古风, 纯音乐].
-" +
-                "2. Prioritize verifiedHints (itunesArtist/itunesAlbum/itunesGenre and folder name) when non-empty.
-" +
-                "3. NEVER fabricate or guess an album or artist if you are not 100% certain — keep the original value instead.
-" +
-                "4. NEVER overwrite a valid non-empty album or artist unless it is missing/unknown/garbled.
-" +
+            val sysPrompt = "You are a strict, high-precision Chinese music metadata archivist.\n" +
+                "For each song line (id|title|artist|album|currentGenre|verifiedHints), output a JSON array of objects: {id, artist, album, genre}.\n" +
+                "STRICT ACCURACY RULES:\n" +
+                "1. genre MUST be one of [流行, 摇滚, R&B, 爵士, 古典, 电子, 民谣, 说唱, OST, 古风, 纯音乐].\n" +
+                "2. Prioritize verifiedHints (itunesArtist/itunesAlbum/itunesGenre and folder name) when non-empty.\n" +
+                "3. NEVER fabricate or guess an album or artist if you are not 100% certain — keep the original value instead.\n" +
+                "4. NEVER overwrite a valid non-empty album or artist unless it is missing/unknown/garbled.\n" +
                 "5. Use official Simplified Chinese names for Chinese songs/artists/albums. Output ONLY raw JSON array."
 
-            val listText = aiBatch.joinToString("
-") { s ->
+            val listText = aiBatch.joinToString("\n") { s ->
                 "${s.id}|${s.title}|${s.artist}|${s.album}|${s.genre}|${hintsById[s.id].orEmpty()}"
             }
 
@@ -1080,8 +1071,7 @@ class OnlineMetadataRepository(private val context: Context) {
             }
             val validIds = pool.map { it.id }.toSet()
 
-            val catalogText = pool.joinToString("
-") { s ->
+            val catalogText = pool.joinToString("\n") { s ->
                 val g = s.genre.ifBlank { inferGenreByLocalRules(s) }.ifBlank { s.album }
                 "${s.id}|${s.title}|${s.artist}|$g"
             }
@@ -1090,11 +1080,8 @@ class OnlineMetadataRepository(private val context: Context) {
                 "STRICT RULE: NEVER pad with unrelated songs just to reach a target count! " +
                 "If only 4 songs genuinely match, return ONLY those 4 IDs. If none match, return empty songIds: []. " +
                 "Invent a concise, poetic Chinese playlist title. " +
-                "Return ONLY JSON: {"name": "...", "songIds": [123, 456]}."
-            val userMsg = "User request: $cleanPrompt
-
-Catalog:
-$catalogText"
+                """Return ONLY JSON: {"name": "...", "songIds": [123, 456]}."""
+            val userMsg = "User request: $cleanPrompt\n\nCatalog:\n$catalogText"
             val rawJson = callOpenAiJson(sysPrompt, userMsg, settings).getOrThrow()
             val objStart = rawJson.indexOf('{')
             val objEnd = rawJson.lastIndexOf('}')

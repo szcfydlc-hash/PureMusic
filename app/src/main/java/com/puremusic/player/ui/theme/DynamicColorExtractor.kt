@@ -13,8 +13,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 data class DynamicSongPalette(
-    val glowColor: Color = Color(0xFF8CA0AD),
-    val accent: Color = Color(0xFF5D768A),
+    val glowColor: Color = Color(0xFFD6E4F0),
+    val accent: Color = Color(0xFF3E6B89),
 )
 
 object DynamicColorExtractor {
@@ -73,16 +73,16 @@ object DynamicColorExtractor {
                 val sat = hsv[1]
                 val value = hsv[2]
 
-                // Skip near-black shadows, pure whites, and near-grayscale pixels
-                if (value < 0.16f || (value > 0.96f && sat < 0.10f)) continue
-                if (sat < 0.14f) continue
+                // Skip near-black shadows, pure whites, and grayish low-chroma pixels
+                if (value < 0.18f || (value > 0.96f && sat < 0.12f)) continue
+                if (sat < 0.18f) continue
 
-                // Chromatic purity weighting: vivid colors (blues, reds, greens) beat dull skin/paper tints
-                var weight = 0.15f + (sat * sat) * 1.8f
+                // Chromatic purity weighting: vivid clean colors beat dull paper/skin/gray tints
+                var weight = 0.10f + (sat * sat) * 2.2f
 
-                // Penalize typical muddy skin / beige / khaki zone unless genuinely saturated gold/orange
-                if (hue in 20f..62f && sat < 0.56f) {
-                    weight *= 0.22f
+                // Strongly penalize muddy skin / beige / khaki / dirty olive-mustard zone
+                if (hue in 22f..84f && sat < 0.58f) {
+                    weight *= 0.16f
                 }
 
                 val bin = ((hue / 15f).toInt()).coerceIn(0, binCount - 1)
@@ -129,41 +129,47 @@ object DynamicColorExtractor {
         var avgSat = (sumSat / totalW).coerceIn(0f, 1f)
         val avgVal = (sumVal / totalW).coerceIn(0f, 1f)
 
-        // Guardrail: never produce dull muddy-yellow / khaki play buttons
-        if (avgHue in 24f..65f && avgSat < 0.50f) {
-            // Look for a clean secondary non-muddy color bin (at least 30% as strong)
+        // Guardrail: never produce dull muddy-yellow / khaki / dirty-olive tones
+        if (avgHue in 24f..84f && avgSat < 0.54f) {
             var altBin = -1
             var altWeight = 0f
             for (i in 0 until binCount) {
                 val binHue = i * 15f + 7.5f
-                if (binHue in 20f..65f) continue
+                if (binHue in 20f..84f) continue
                 if (binWeights[i] > altWeight) {
                     altWeight = binWeights[i]
                     altBin = i
                 }
             }
-            if (altBin >= 0 && altWeight >= bestWeight * 0.28f) {
+            if (altBin >= 0 && altWeight >= bestWeight * 0.24f) {
                 avgHue = (Math.toDegrees(kotlin.math.atan2(binSin[altBin].toDouble(), binCos[altBin].toDouble())).toFloat() + 360f) % 360f
                 avgSat = (binSat[altBin] / binWeights[altBin]).coerceIn(0f, 1f)
             } else {
-                // Shift warm dull beige toward refined terracotta / seal-amber or slate
+                // Clean airy warm peach-blush & crisp cinnabar-terracotta (zero gray/muddy cast)
                 return DynamicSongPalette(
-                    glowColor = Color(0xFFB88878),
-                    accent = Color(0xFF8C5A4B),
+                    glowColor = Color(0xFFF6D9CC),
+                    accent = Color(0xFFB54A35),
                 )
             }
         }
 
-        // Soft, luminous mist accent (for dark-mode halos, waveform highlights)
-        hsv[0] = avgHue
-        hsv[1] = avgSat.coerceIn(0.32f, 0.64f)
-        hsv[2] = avgVal.coerceIn(0.68f, 0.88f)
+        // Shift lingering olive-yellow hues toward clean warm amber or fresh botanical sage
+        val cleanHue = when {
+            avgHue in 48f..66f -> 34f
+            avgHue in 66f..86f -> 122f
+            else -> avgHue
+        }
+
+        // Luminous, zero-gray watercolor mist (V >= 0.92 prevents grayish/dirty wash on light paper)
+        hsv[0] = cleanHue
+        hsv[1] = avgSat.coerceIn(0.28f, 0.52f)
+        hsv[2] = avgVal.coerceIn(0.92f, 0.98f)
         val glow = Color(AndroidColor.HSVToColor(hsv))
 
-        // Crisp, clean mineral-pigment accent (high readability on both rice-paper & deep ink)
-        hsv[0] = avgHue
-        hsv[1] = avgSat.coerceIn(0.36f, 0.68f)
-        hsv[2] = avgVal.coerceIn(0.46f, 0.68f)
+        // Crisp, clean mineral-pigment accent (high chromatic clarity on both light paper & deep ink)
+        hsv[0] = cleanHue
+        hsv[1] = avgSat.coerceIn(0.48f, 0.74f)
+        hsv[2] = avgVal.coerceIn(0.52f, 0.72f)
         val accent = Color(AndroidColor.HSVToColor(hsv))
 
         return DynamicSongPalette(glowColor = glow, accent = accent)

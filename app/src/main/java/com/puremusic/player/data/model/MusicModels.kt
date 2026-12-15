@@ -113,6 +113,9 @@ enum class BackgroundStyle(val label: String) {
     DEEP_INK("夜读深色"),
     SYSTEM("跟随系统"),
     PURE_WHITE("素白纸"),
+    MODULAR_ALU("精密暖铝"),
+    MODULAR_ANODIZED("阳极黑胶"),
+    MODULAR_SYSTEM("博朗随系统"),
 }
 
 enum class LayoutMode(val label: String) {
@@ -244,14 +247,13 @@ enum class ImmersionLyricStyle(val label: String) {
     VINYL_STUDY("黑胶书房"),
     SPATIAL_GALLERY("空间唱片廊"),
     VINYL_LIGHTFIELD("黑胶光场"),
-    FULL_SCROLL("长卷全词"),
 }
 
 enum class SpectrumStyle(val label: String) {
-    SILK_RIBBON("丝带微胶囊"),
-    HARMONIC_STRINGS("极简弦波"),
-    DOT_MATRIX("点阵峰标"),
-    INK_MOUNTAIN("水墨声山"),
+    SILK_RIBBON("地震波纹"),
+    HARMONIC_STRINGS("张力琴弦"),
+    DOT_MATRIX("声学沙纹"),
+    INK_MOUNTAIN("星盘游丝"),
 }
 
 enum class LyricTranslationEngine(val label: String, val shortLabel: String, val desc: String) {

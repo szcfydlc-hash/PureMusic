@@ -83,6 +83,7 @@ class PlaylistRepository(private val context: Context) {
         val SPECTRUM_STYLE = stringPreferencesKey("spectrum_style")
         val SHOW_POSTER_WALL = booleanPreferencesKey("show_poster_wall")
         val SHOW_VINYL_SPECTRUM = booleanPreferencesKey("show_vinyl_spectrum")
+        val AUTO_MATCH_SPECTRUM = booleanPreferencesKey("auto_match_spectrum")
         val KARAOKE_LYRIC_MODE = stringPreferencesKey("karaoke_lyric_mode")
         val TRANSLATION_ENGINE = stringPreferencesKey("translation_engine")
         val TRANSLATE_BASE_URL = stringPreferencesKey("translate_base_url")
@@ -91,6 +92,7 @@ class PlaylistRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val RECENT_SONG_IDS = stringPreferencesKey("recent_song_ids")
         val PLAY_COUNTS_JSON = stringPreferencesKey("play_counts_json")
+        val LAST_PLAYED_AT_JSON = stringPreferencesKey("last_played_at_json")
         val HOURLY_PLAYS_JSON = stringPreferencesKey("hourly_plays_json")
         val LYRIC_OFFSETS_JSON = stringPreferencesKey("lyric_offsets_json")
         val EXCLUDED_FOLDERS = stringSetPreferencesKey("excluded_folders")
@@ -120,7 +122,7 @@ class PlaylistRepository(private val context: Context) {
     val fontStyleFlow: Flow<AppFontStyle> = context.pureMusicDataStore.data.map { prefs ->
         prefs[Keys.FONT_STYLE]?.let { name ->
             AppFontStyle.entries.firstOrNull { it.name == name }
-        } ?: AppFontStyle.SANS
+        } ?: AppFontStyle.MONOSPACE
     }
 
     val lyricFontStyleFlow: Flow<LyricFontStyle> = context.pureMusicDataStore.data.map { prefs ->
@@ -132,7 +134,7 @@ class PlaylistRepository(private val context: Context) {
     val backgroundStyleFlow: Flow<BackgroundStyle> = context.pureMusicDataStore.data.map { prefs ->
         prefs[Keys.BACKGROUND_STYLE]?.let { name ->
             BackgroundStyle.entries.firstOrNull { it.name == name }
-        } ?: BackgroundStyle.WARM_PAPER
+        } ?: BackgroundStyle.SYSTEM
     }
 
     val layoutDensityFlow: Flow<LayoutDensity> = context.pureMusicDataStore.data.map { prefs ->
@@ -268,6 +270,10 @@ class PlaylistRepository(private val context: Context) {
         prefs[Keys.SHOW_VINYL_SPECTRUM] ?: true
     }
 
+    val autoMatchSpectrumFlow: Flow<Boolean> = context.pureMusicDataStore.data.map { prefs ->
+        prefs[Keys.AUTO_MATCH_SPECTRUM] ?: false
+    }
+
     val karaokeLyricModeFlow: Flow<KaraokeLyricMode> = context.pureMusicDataStore.data.map { prefs ->
         val raw = prefs[Keys.KARAOKE_LYRIC_MODE]
         KaraokeLyricMode.entries.firstOrNull { it.name == raw } ?: KaraokeLyricMode.SMART
@@ -294,6 +300,10 @@ class PlaylistRepository(private val context: Context) {
 
     val playCountsFlow: Flow<Map<Long, Int>> = context.pureMusicDataStore.data.map { prefs ->
         decodeLongIntMap(prefs[Keys.PLAY_COUNTS_JSON].orEmpty())
+    }
+
+    val lastPlayedAtFlow: Flow<Map<Long, Long>> = context.pureMusicDataStore.data.map { prefs ->
+        decodeLongLongMap(prefs[Keys.LAST_PLAYED_AT_JSON].orEmpty())
     }
 
     val hourlyPlaysFlow: Flow<Map<Int, Int>> = context.pureMusicDataStore.data.map { prefs ->
@@ -518,6 +528,10 @@ class PlaylistRepository(private val context: Context) {
         context.pureMusicDataStore.edit { it[Keys.SHOW_VINYL_SPECTRUM] = enabled }
     }
 
+    suspend fun setAutoMatchSpectrum(enabled: Boolean) {
+        context.pureMusicDataStore.edit { it[Keys.AUTO_MATCH_SPECTRUM] = enabled }
+    }
+
     suspend fun setKaraokeLyricMode(mode: KaraokeLyricMode) {
         context.pureMusicDataStore.edit { it[Keys.KARAOKE_LYRIC_MODE] = mode.name }
     }
@@ -702,6 +716,10 @@ class PlaylistRepository(private val context: Context) {
             counts[songId] = (counts[songId] ?: 0) + 1
             prefs[Keys.PLAY_COUNTS_JSON] = encodeLongIntMap(counts)
 
+            val lastPlayedMap = decodeLongLongMap(prefs[Keys.LAST_PLAYED_AT_JSON].orEmpty()).toMutableMap()
+            lastPlayedMap[songId] = System.currentTimeMillis()
+            prefs[Keys.LAST_PLAYED_AT_JSON] = encodeLongLongMap(lastPlayedMap)
+
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
             val hourly = decodeIntIntMap(prefs[Keys.HOURLY_PLAYS_JSON].orEmpty()).toMutableMap()
             hourly[hour] = (hourly[hour] ?: 0) + 1
@@ -733,10 +751,11 @@ class PlaylistRepository(private val context: Context) {
         context.pureMusicDataStore.edit { prefs ->
             val epoch = prefs[Keys.PREF_STYLE_EPOCH] ?: 0
             if (epoch < 8) {
-                prefs[Keys.FONT_STYLE] = AppFontStyle.SANS.name
+                prefs[Keys.FONT_STYLE] = AppFontStyle.MONOSPACE.name
                 prefs[Keys.LYRIC_FONT_STYLE] = LyricFontStyle.SANS.name
-                prefs[Keys.BACKGROUND_STYLE] = BackgroundStyle.WARM_PAPER.name
+                prefs[Keys.BACKGROUND_STYLE] = BackgroundStyle.SYSTEM.name
                 prefs[Keys.LIQUID_GLASS_ENABLED] = false
+                prefs[Keys.FLOATING_CONTROLS_ENABLED] = false
                 prefs[Keys.ACCENT_COLOR] = AppAccentColor.CINNABAR_RED.name
                 prefs[Keys.PREF_STYLE_EPOCH] = 8
             }
@@ -746,13 +765,14 @@ class PlaylistRepository(private val context: Context) {
     suspend fun resetAppearance() {
         context.pureMusicDataStore.edit { prefs ->
             prefs[Keys.PLAYER_THEME] = PlayerTheme.POSTER_WALL.name
-            prefs[Keys.FONT_STYLE] = AppFontStyle.SANS.name
+            prefs[Keys.FONT_STYLE] = AppFontStyle.MONOSPACE.name
             prefs[Keys.LYRIC_FONT_STYLE] = LyricFontStyle.SANS.name
             prefs[Keys.BACKGROUND_STYLE] = BackgroundStyle.WARM_PAPER.name
             prefs[Keys.LAYOUT_MODE] = LayoutMode.AUTO.name
             prefs[Keys.LAYOUT_DENSITY] = LayoutDensity.STANDARD.name
             prefs[Keys.FONT_SCALE] = 1.0f
             prefs[Keys.LIQUID_GLASS_ENABLED] = false
+            prefs[Keys.FLOATING_CONTROLS_ENABLED] = false
             prefs[Keys.ACCENT_COLOR] = AppAccentColor.CINNABAR_RED.name
         }
     }

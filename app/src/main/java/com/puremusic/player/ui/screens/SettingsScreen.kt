@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -38,20 +37,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Dock
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +70,7 @@ import com.puremusic.player.ui.theme.resolveLyricFontFamily
 import com.puremusic.player.ui.theme.resolveAppFontFamily
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -92,9 +90,6 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -109,6 +104,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -134,6 +130,7 @@ import com.puremusic.player.data.model.MiniPlayerStyle
 import com.puremusic.player.data.model.MusicFolder
 import com.puremusic.player.data.model.ScanStatus
 import com.puremusic.player.ui.components.liquidGlass
+import com.puremusic.player.ui.theme.LocalModularTheme
 import kotlin.math.roundToInt
 
 private enum class SettingsPage(val title: String) {
@@ -230,52 +227,28 @@ fun SettingsScreen(
 
     var showAppFontDialog by remember { mutableStateOf(false) }
     var showLyricFontDialog by remember { mutableStateOf(false) }
-    var showBackgroundDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
-    var showFadeInDialog by remember { mutableStateOf(false) }
     var showFolderManagerDialog by remember { mutableStateOf(false) }
-    var glassLevelMenuExpanded by remember { mutableStateOf(false) }
+    var activeAdvTab by remember { mutableIntStateOf(0) }
+    var showCustomApiDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
-    var activeAnchor by remember { mutableIntStateOf(0) }
-    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
-
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            val totalItems = layoutInfo.totalItemsCount
-            val visibleItems = layoutInfo.visibleItemsInfo
-            val atBottom = !listState.canScrollForward && totalItems > 0
-            if (atBottom) {
-                (totalItems - 1).coerceAtLeast(0)
-            } else if (visibleItems.isEmpty()) {
-                0
-            } else {
-                val triggerPx = 48
-                val current = visibleItems.lastOrNull { it.offset <= triggerPx } ?: visibleItems.first()
-                current.index.coerceIn(0, (totalItems - 1).coerceAtLeast(0))
-            }
-        }
-            .distinctUntilChanged()
-            .collect { detectedIdx ->
-                if (programmaticTarget == null) {
-                    activeAnchor = detectedIdx
-                }
-            }
-    }
+    // Keep legacy backup callbacks referenced without duplicating UI rows
+    @Suppress("UNUSED_EXPRESSION")
+    onExportBackup
+    @Suppress("UNUSED_EXPRESSION")
+    onImportBackup
 
     val settingsContext = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val headerBg = if (isDark) Color(0xFF171615) else MaterialTheme.colorScheme.surface
+    val modularSpec = LocalModularTheme.current
     val canvasBg = when {
-        isDark -> Color(0xFF101010)
-        backgroundStyle == BackgroundStyle.PURE_WHITE -> Color(0xFFF1F3F6)
-        else -> Color(0xFFEDE7DC)
+        modularSpec != null -> modularSpec.chassis
+        else -> MaterialTheme.colorScheme.background
     }
+    val headerBg = canvasBg
     val cardBg = when {
-        isDark -> Color(0xFF1B1A18)
-        backgroundStyle == BackgroundStyle.PURE_WHITE -> Color(0xFFFFFFFF)
-        else -> Color(0xFFFAF8F3)
+        modularSpec != null -> modularSpec.deck
+        else -> MaterialTheme.colorScheme.surface
     }
     val outlineColor = MaterialTheme.colorScheme.outline
     val cardRadius = if (liquidGlassEnabled) 18.dp else 14.dp
@@ -286,6 +259,7 @@ fun SettingsScreen(
         uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
         uncheckedBorderColor = outlineColor,
     )
+    var showAdvancedTypography by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -302,101 +276,27 @@ fun SettingsScreen(
                 .widthIn(max = 680.dp)
                 .statusBarsPadding(),
         ) {
-            // Layer 1: Pinned Header Surface + 5-Tab Scroll-Spy Bar
-            Column(
+            // Clean minimalist pinned header
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBg)
-                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isTabletLayout) {
-                        IconButton(onClick = onBackToLibrary) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回曲库")
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
+                if (isTabletLayout) {
+                    IconButton(onClick = onBackToLibrary) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回曲库")
                     }
-                    Text(
-                        text = "设置",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                val quickTabs = listOf("外观" to 0, "排印" to 1, "曲库" to 2, "音效" to 3, "关于" to 4)
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(0.75.dp, outlineColor, RoundedCornerShape(16.dp))
-                        .padding(3.dp),
-                ) {
-                    val tabWidth = maxWidth / quickTabs.size
-                    val sliderOffset by animateDpAsState(
-                        targetValue = tabWidth * activeAnchor.coerceIn(0, quickTabs.lastIndex),
-                        animationSpec = spring(
-                            dampingRatio = 0.85f,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                        label = "anchorSliderOffset",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .offset(x = sliderOffset)
-                            .width(tabWidth)
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        quickTabs.forEach { (label, idx) ->
-                            val selected = activeAnchor == idx
-                            val textColor by animateColorAsState(
-                                targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                animationSpec = tween(durationMillis = 180),
-                                label = "anchorTextColor_$idx",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        activeAnchor = idx
-                                        programmaticTarget = idx
-                                        coroutineScope.launch {
-                                            try {
-                                                listState.animateScrollToItem(idx)
-                                            } finally {
-                                                programmaticTarget = null
-                                            }
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = textColor,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = "设置",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
             }
             val showHeaderDivider by remember {
                 derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
@@ -421,786 +321,881 @@ fun SettingsScreen(
             ) {
                 item(key = "sec_appearance") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Card 2: 悬浮与液态玻璃 (with live press-testable crystal glass preview!)
-            SettingsSectionHeader("悬浮与液态玻璃", "01", "外观")
-            BookSettingsCard(
-                cardBg = cardBg,
-                outlineColor = outlineColor,
-                radius = cardRadius,
-                liquidGlassEnabled = false,
-            ) {
-                // Interactive Live Preview Stage showing exact translucency, floating shape & FULL press-glow
-                val previewInteraction = remember { MutableInteractionSource() }
-                val previewPressed by previewInteraction.collectIsPressedAsState()
-                val previewShape = RoundedCornerShape(if (floatingControlsEnabled) 26.dp else 8.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(74.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // Subtle archival text stripes behind the preview capsule so translucency is unmistakably visible!
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "曲库 · 宣纸排印底层透出预览 · 515 首音乐",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "夜航星 · 光影之间 · 爱在深秋 · 180g 黑胶",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                            maxLines = 1,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = if (floatingControlsEnabled) 18.dp else 6.dp)
-                            .height(46.dp)
-                            .liquidGlass(
-                                enabled = liquidGlassEnabled,
-                                shape = previewShape,
-                                isPressed = previewPressed,
-                                levelOverride = liquidGlassLevel,
-                            )
-                            .clickable(
-                                interactionSource = previewInteraction,
-                                indication = null,
-                                onClick = {},
-                            )
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = if (liquidGlassEnabled) {
-                                "液态玻璃 · ${liquidGlassLevel.label}"
-                            } else {
-                                "古典书页实底模式"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (liquidGlassEnabled && liquidGlassLevel == LiquidGlassLevel.FULL) {
-                                "按住测试微光"
-                            } else if (floatingControlsEnabled) {
-                                "悬浮胶囊"
-                            } else {
-                                "贴边排印"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Dock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "悬浮控件",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "开启后，底部导航栏与迷你播放条变为悬浮胶囊状态",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = floatingControlsEnabled,
-                        onCheckedChange = onToggleFloatingControls,
-                        colors = switchColors,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WaterDrop,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "液态玻璃",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "关闭呈现纯粹古典书籍纸页感，开启启用折射玻璃",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = liquidGlassEnabled,
-                        onCheckedChange = onToggleLiquidGlass,
-                        colors = switchColors,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(if (liquidGlassEnabled) 1f else 0.55f)
-                            .clickable(enabled = liquidGlassEnabled) { glassLevelMenuExpanded = true }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "液态玻璃档位",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "${liquidGlassLevel.label} · ${liquidGlassLevel.desc}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            text = liquidGlassLevel.label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = glassLevelMenuExpanded,
-                        onDismissRequest = { glassLevelMenuExpanded = false },
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 10.dp,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(0.75.dp, outlineColor.copy(alpha = 0.55f)),
-                    ) {
-                        LiquidGlassLevel.entries.forEach { tier ->
-                            val selected = tier == liquidGlassLevel
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(
-                                            text = if (selected) "✓ ${tier.label}" else tier.label,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = tier.desc,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    glassLevelMenuExpanded = false
-                                    onSelectLiquidGlassLevel(tier)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-                    }
-                }
-                item(key = "sec_typography") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Card 2.5: 迷你播放条 (3 Styles + Custom Height Ruler)
-            SettingsSectionHeader("迷你播放条", "02", "排印")
-            BookSettingsCard(
-                cardBg = cardBg,
-                outlineColor = outlineColor,
-                radius = cardRadius,
-                liquidGlassEnabled = false,
-            ) {
-                Text(
-                    text = "播放条款式",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                SegmentedOptionBar(
-                    items = MiniPlayerStyle.entries.map { it.label },
-                    selectedIndex = MiniPlayerStyle.entries.indexOf(miniPlayerStyle),
-                    liquidGlassEnabled = liquidGlassEnabled,
-                    onSelect = { idx -> onSelectMiniPlayerStyle(MiniPlayerStyle.entries[idx]) },
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "播放条高度",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "${miniPlayerHeightDp}dp",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("纤薄", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    VintageRulerSlider(
-                        value = miniPlayerHeightDp.toFloat(),
-                        minValue = 48f,
-                        maxValue = 68f,
-                        steps = 10,
-                        onValueChange = { onChangeMiniPlayerHeightDp(it.roundToInt()) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp),
-                    )
-                    Text("舒展", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-
-            // Card 3: 外观与排版
-            SettingsSectionHeader("外观与排版", "03", "排印")
+            SettingsSectionHeader("外观")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
                 radius = cardRadius,
                 liquidGlassEnabled = liquidGlassEnabled,
             ) {
-                Text(
-                    text = "纸色模式",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                val isModularSkin = backgroundStyle == BackgroundStyle.MODULAR_SYSTEM ||
+                    backgroundStyle == BackgroundStyle.MODULAR_ALU ||
+                    backgroundStyle == BackgroundStyle.MODULAR_ANODIZED
+                val isCurrentlyDark = isDark
+                val atmospherePresets = listOf(
+                    Triple(
+                        "book",
+                        "宣纸书卷",
+                        Triple(Color(0xFFF5F0E6), MaterialTheme.colorScheme.primary, "经典纸感 · 雅墨排印"),
+                    ),
+                    Triple(
+                        "braun",
+                        "博朗黑胶",
+                        Triple(Color(0xFFE4E1D9), if (isModularSkin) MaterialTheme.colorScheme.primary else Color(0xFFC96846), "精密暖铝 · 阳极黑胶"),
+                    ),
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                val quickModes = listOf(
-                    BackgroundStyle.WARM_PAPER to "宣纸浅色",
-                    BackgroundStyle.DEEP_INK to "夜读深色",
-                    BackgroundStyle.SYSTEM to "跟随系统",
-                )
-                SegmentedOptionBar(
-                    items = quickModes.map { it.second },
-                    selectedIndex = quickModes.indexOfFirst { (style, _) ->
-                        backgroundStyle == style ||
-                            (style == BackgroundStyle.WARM_PAPER && backgroundStyle == BackgroundStyle.PURE_WHITE)
-                    }.coerceAtLeast(0),
-                    liquidGlassEnabled = liquidGlassEnabled,
-                    onSelect = { idx -> onSelectBackgroundStyle(quickModes[idx].first) },
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "屏幕布局",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                SegmentedOptionBar(
-                    items = LayoutMode.entries.map { it.label },
-                    selectedIndex = LayoutMode.entries.indexOf(layoutMode),
-                    liquidGlassEnabled = liquidGlassEnabled,
-                    onSelect = { idx -> onSelectLayoutMode(LayoutMode.entries[idx]) },
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(14.dp))
-
+                val activePresetKey = if (isModularSkin) "braun" else "book"
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "书脊装帧色",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = accentColor.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AppAccentColor.entries.forEach { colorOption ->
-                        val selected = colorOption == accentColor
-                        val swatch = Color(colorOption.colorHex)
-                        val swatchShape = RoundedCornerShape(8.dp)
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    atmospherePresets.forEach { (key, label, meta) ->
+                        val (swatchBg, swatchAccent, subLabel) = meta
+                        val active = activePresetKey == key
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                )
+                                .border(
+                                    width = if (active) 1.3.dp else 0.75.dp,
+                                    color = if (active) MaterialTheme.colorScheme.primary else outlineColor,
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .clickable {
+                                    if (key == "book") {
+                                        onSelectBackgroundStyle(
+                                            if (isCurrentlyDark) BackgroundStyle.DEEP_INK else BackgroundStyle.WARM_PAPER,
+                                        )
+                                    } else {
+                                        onSelectBackgroundStyle(
+                                            if (isCurrentlyDark) BackgroundStyle.MODULAR_ANODIZED else BackgroundStyle.MODULAR_ALU,
+                                        )
+                                    }
+                                }
+                                .padding(vertical = 10.dp, horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(swatchShape)
-                                    .border(
-                                        width = if (selected) 2.dp else 0.75.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.onBackground else outlineColor,
-                                        shape = swatchShape,
-                                    )
-                                    .padding(if (selected) 2.5.dp else 0.dp)
+                                    .size(width = 30.dp, height = 24.dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(swatch)
-                                    .clickable { onSelectAccentColor(colorOption) },
-                                contentAlignment = Alignment.Center,
+                                    .background(swatchBg)
+                                    .border(0.7.dp, Color.Black.copy(alpha = 0.22f), RoundedCornerShape(6.dp)),
                             ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = colorOption.label,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(3.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchAccent),
+                                )
                             }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = subLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val toneOptions = listOf(false to "浅色模式", true to "深色模式")
+                    toneOptions.forEach { (darkOpt, optLabel) ->
+                        val selected = isCurrentlyDark == darkOpt
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                )
+                                .clickable {
+                                    val nextStyle = if (isModularSkin) {
+                                        if (darkOpt) BackgroundStyle.MODULAR_ANODIZED else BackgroundStyle.MODULAR_ALU
+                                    } else {
+                                        if (darkOpt) BackgroundStyle.DEEP_INK else BackgroundStyle.WARM_PAPER
+                                    }
+                                    onSelectBackgroundStyle(nextStyle)
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
-                                text = colorOption.shortLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = optLabel,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "排版密度",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                SegmentedOptionBar(
-                    items = LayoutDensity.entries.map { it.label },
-                    selectedIndex = LayoutDensity.entries.indexOf(layoutDensity),
-                    liquidGlassEnabled = liquidGlassEnabled,
-                    onSelect = { idx -> onSelectLayoutDensity(LayoutDensity.entries[idx]) },
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
                 Spacer(modifier = Modifier.height(12.dp))
-
-                // Custom Vintage Precision Ruler Font-Scale Slider (zero clunky M3 purple bar!)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "全局字体大小",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "${(fontScale * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "A-",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    VintageRulerSlider(
-                        value = fontScale,
-                        minValue = 0.85f,
-                        maxValue = 1.25f,
-                        steps = 8,
-                        onValueChange = onChangeFontScale,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp),
-                    )
-                    Text(
-                        text = "A+",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-
-            // Card 4: 字体与纸色
-            SettingsSectionHeader("字体与纸色", "04", "排印")
-            BookSettingsCard(
-                cardBg = cardBg,
-                outlineColor = outlineColor,
-                radius = cardRadius,
-                liquidGlassEnabled = liquidGlassEnabled,
-            ) {
-                SettingsListRow(
-                    label = "软件字体",
-                    value = fontStyle.label,
-                    onClick = { showAppFontDialog = true },
-                )
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                SettingsListRow(
-                    label = "歌词字体",
-                    value = lyricFontStyle.label,
-                    onClick = { showLyricFontDialog = true },
-                )
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onImportCustomFont)
-                        .padding(vertical = 10.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showAdvancedTypography = !showAdvancedTypography }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "导入本地自定义字体",
+                            text = "高级排印、悬浮玻璃与字体设置",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = customFontName ?: "支持导入任意 .ttf / .otf 字体文件",
+                            text = "液态玻璃通透度 · 迷你播放条 · 书脊配色 · 字体与逐字歌词",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (customFontName != null) {
-                            Text(
-                                text = "清除",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(onClick = onClearCustomFont)
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                            )
-                        }
                         Text(
-                            text = if (customFontName != null) "更换 ›" else "导入 ›",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = if (showAdvancedTypography) "收起" else "展开",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
                         )
-                    }
-                }
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                SettingsListRow(
-                    label = "背景纸色",
-                    value = backgroundStyle.label,
-                    onClick = { showBackgroundDialog = true },
-                )
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "山海自有归期，风雨自有相逢",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${fontWeight.label}($fontWeightValue) · ${(fontScale * 100).toInt()}% · 倾斜 ${fontSlantDegrees.roundToInt()}°",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "字体粗细",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                SegmentedOptionBar(
-                    items = AppFontWeight.entries.map { it.label },
-                    selectedIndex = AppFontWeight.entries.indexOf(fontWeight),
-                    liquidGlassEnabled = liquidGlassEnabled,
-                    onSelect = { idx -> onSelectFontWeight(AppFontWeight.entries[idx]) },
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "自定义字重微调",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "$fontWeightValue",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("200", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    VintageRulerSlider(
-                        value = fontWeightValue.toFloat(),
-                        minValue = 200f,
-                        maxValue = 900f,
-                        steps = 14,
-                        onValueChange = { onChangeFontWeightValue(it.roundToInt()) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp),
-                    )
-                    Text("900", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "字体倾斜度",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = if (fontSlantDegrees < 0.5f) "0° (直立)" else "${fontSlantDegrees.roundToInt()}°",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("0°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    VintageRulerSlider(
-                        value = fontSlantDegrees,
-                        minValue = 0f,
-                        maxValue = 16f,
-                        steps = 8,
-                        onValueChange = onChangeFontSlantDegrees,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp),
-                    )
-                    Text("16°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.5.dp, color = outlineColor.copy(alpha = 0.65f))
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "逐字歌词模式",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = karaokeLyricMode.desc,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    KaraokeLyricMode.entries.forEach { mode ->
-                        val sel = mode == karaokeLyricMode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                .border(0.75.dp, if (sel) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp))
-                                .clickable { onSelectKaraokeLyricMode(mode) }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                            )
-                        }
+                        Icon(
+                            imageVector = if (showAdvancedTypography) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (showAdvancedTypography) "收起高级设置" else "展开高级设置",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
 
-            // Card 4.5: 歌词翻译（公开免费在线接口 / 可选自定义 Key）
-            var showCustomApiDialog by remember { mutableStateOf(false) }
-            BookSettingsCard(
-                cardBg = cardBg,
-                outlineColor = outlineColor,
-                radius = cardRadius,
-                liquidGlassEnabled = liquidGlassEnabled,
-            ) {
-                Text(
-                    text = "歌词翻译",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "默认使用公开免费接口（MyMemory），点「译」自动缓存双语",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(thickness = 0.5.dp, color = outlineColor.copy(alpha = 0.65f))
-                Spacer(modifier = Modifier.height(12.dp))
+            AnimatedVisibility(visible = showAdvancedTypography) {
+                val trayBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.72f else 0.85f)
+                val tabTrackBg = MaterialTheme.colorScheme.surfaceContainerHighest
+                val innerCardBg = cardBg
+                val statusStripBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.80f else 0.65f)
+                val vermilion = MaterialTheme.colorScheme.primary
+                val paleVermilion = vermilion.copy(alpha = if (isDark) 0.20f else 0.12f)
+                val selectedPillBg = cardBg
+                val hairlineColor = outlineColor.copy(alpha = 0.55f)
 
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showCustomApiDialog = true }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(trayBg)
+                        .border(0.75.dp, outlineColor, RoundedCornerShape(20.dp)),
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    // 1. Clean Top Header ("高级排印与外观" + pale vermilion "收起 ∧")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = "在线翻译接口",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            text = "高级排印与外观",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (translationSettings.customApiKey.isNotBlank()) {
-                                "当前：自定义 API · 模型 ${translationSettings.customModel}"
-                            } else {
-                                "当前：公开免费（MyMemory） · 点击可自填 API Key"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(paleVermilion)
+                                .clickable { showAdvancedTypography = false }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "收起",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = vermilion,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "收起",
+                                tint = vermilion,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "配置在线翻译接口",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+
+                    // 2. Warm-Beige 4-Tab Segmented Bar
+                    val advTabs = listOf("悬浮玻璃", "播放条", "书脊", "字体歌词")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(tabTrackBg)
+                            .padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        advTabs.forEachIndexed { tabIdx, tabLabel ->
+                            val selected = activeAdvTab == tabIdx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) selectedPillBg else Color.Transparent)
+                                    .clickable { activeAdvTab = tabIdx }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = tabLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) vermilion else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Single Main Inner Card (#FCFBF8) with smooth tab transitions
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(innerCardBg)
+                            .padding(16.dp),
+                    ) {
+                        AnimatedContent(
+                            targetState = activeAdvTab,
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                            label = "advTypographyTab",
+                        ) { currentTab ->
+                            when (currentTab) {
+                                0 -> {
+                                    // Tab 0: 悬浮玻璃
+                                    val modeSummary = when {
+                                        floatingControlsEnabled && liquidGlassEnabled -> "当前模式：悬浮液态玻璃"
+                                        floatingControlsEnabled -> "当前模式：悬浮实底胶囊"
+                                        liquidGlassEnabled -> "当前模式：贴边液态玻璃"
+                                        else -> "当前模式：古典书页实底"
+                                    }
+                                    val rightTag = if (floatingControlsEnabled) "悬浮胶囊" else "贴边排印"
+                                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(statusStripBg)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = modeSummary,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(paleVermilion)
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = rightTag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = vermilion,
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "悬浮控件",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Text(
+                                                        text = "胶囊导航与播放条",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = floatingControlsEnabled,
+                                                    onCheckedChange = onToggleFloatingControls,
+                                                    colors = switchColors,
+                                                    modifier = Modifier.graphicsLayer {
+                                                        scaleX = 0.85f
+                                                        scaleY = 0.85f
+                                                    },
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(0.6.dp)
+                                                    .height(34.dp)
+                                                    .background(hairlineColor),
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(start = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "液态玻璃",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Text(
+                                                        text = "折射玻璃质感",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = liquidGlassEnabled,
+                                                    onCheckedChange = onToggleLiquidGlass,
+                                                    colors = switchColors,
+                                                    modifier = Modifier.graphicsLayer {
+                                                        scaleX = 0.85f
+                                                        scaleY = 0.85f
+                                                    },
+                                                )
+                                            }
+                                        }
+
+                                        HorizontalDivider(thickness = 0.6.dp, color = hairlineColor)
+
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .alpha(if (liquidGlassEnabled) 1f else 0.45f),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Text(
+                                                text = "玻璃通透档位",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            val glassTiers = listOf(
+                                                LiquidGlassLevel.LOW to "微光",
+                                                LiquidGlassLevel.MEDIUM to "标准",
+                                                LiquidGlassLevel.HIGH to "高透",
+                                                LiquidGlassLevel.FULL to "完全",
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                glassTiers.forEachIndexed { idx, (tier, shortLbl) ->
+                                                    val active = liquidGlassEnabled && liquidGlassLevel == tier
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .background(if (active) paleVermilion else Color.Transparent)
+                                                            .clickable(enabled = liquidGlassEnabled) {
+                                                                onSelectLiquidGlassLevel(tier)
+                                                            }
+                                                            .padding(vertical = 8.dp),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = shortLbl,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (active) vermilion else MaterialTheme.colorScheme.onSurface,
+                                                        )
+                                                    }
+                                                    if (idx < glassTiers.lastIndex) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .width(0.6.dp)
+                                                                .height(14.dp)
+                                                                .background(hairlineColor),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                1 -> {
+                                    // Tab 1: 播放条
+                                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(statusStripBg)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "当前款式：${miniPlayerStyle.label}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(paleVermilion)
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${miniPlayerHeightDp}dp",
+                                                    fontFamily = FontFamily.Monospace,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = vermilion,
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "播放条款式",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        SegmentedOptionBar(
+                                            items = MiniPlayerStyle.entries.map { it.label },
+                                            selectedIndex = MiniPlayerStyle.entries.indexOf(miniPlayerStyle).coerceAtLeast(0),
+                                            liquidGlassEnabled = liquidGlassEnabled,
+                                            onSelect = { idx -> onSelectMiniPlayerStyle(MiniPlayerStyle.entries[idx]) },
+                                        )
+
+                                        HorizontalDivider(thickness = 0.6.dp, color = hairlineColor)
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = "播放条高度",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    text = "${miniPlayerHeightDp}dp",
+                                                    fontFamily = FontFamily.Monospace,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = vermilion,
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Text("纤薄", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                VintageRulerSlider(
+                                                    value = miniPlayerHeightDp.toFloat(),
+                                                    minValue = 48f,
+                                                    maxValue = 68f,
+                                                    steps = 10,
+                                                    onValueChange = { onChangeMiniPlayerHeightDp(it.roundToInt()) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp),
+                                                )
+                                                Text("舒展", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                2 -> {
+                                    // Tab 2: 书脊
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(statusStripBg)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "${layoutMode.label} · ${layoutDensity.label}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(paleVermilion)
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = accentColor.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = vermilion,
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "屏幕布局与排版密度",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        SegmentedOptionBar(
+                                            items = LayoutMode.entries.map { it.label },
+                                            selectedIndex = LayoutMode.entries.indexOf(layoutMode).coerceAtLeast(0),
+                                            liquidGlassEnabled = liquidGlassEnabled,
+                                            onSelect = { idx -> onSelectLayoutMode(LayoutMode.entries[idx]) },
+                                        )
+                                        SegmentedOptionBar(
+                                            items = LayoutDensity.entries.map { it.label },
+                                            selectedIndex = LayoutDensity.entries.indexOf(layoutDensity).coerceAtLeast(0),
+                                            liquidGlassEnabled = liquidGlassEnabled,
+                                            onSelect = { idx -> onSelectLayoutDensity(LayoutDensity.entries[idx]) },
+                                        )
+
+                                        HorizontalDivider(thickness = 0.6.dp, color = hairlineColor)
+
+                                        Text(
+                                            text = "书脊装帧色",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            AppAccentColor.entries.forEach { colorOption ->
+                                                val selected = colorOption == accentColor
+                                                val swatch = Color(colorOption.colorHex)
+                                                val swatchShape = RoundedCornerShape(8.dp)
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .clip(swatchShape)
+                                                            .border(
+                                                                width = if (selected) 2.dp else 0.75.dp,
+                                                                color = if (selected) MaterialTheme.colorScheme.onBackground else outlineColor,
+                                                                shape = swatchShape,
+                                                            )
+                                                            .padding(if (selected) 2.5.dp else 0.dp)
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(swatch)
+                                                            .clickable { onSelectAccentColor(colorOption) },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = colorOption.label,
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(13.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = colorOption.shortLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (selected) vermilion else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    // Tab 3: 字体歌词
+                                    val previewFamily = resolveAppFontFamily(settingsContext, fontStyle, fontWeightValue)
+                                    val previewItalic = if (fontStyle == AppFontStyle.SERIF_ITALIC && fontSlantDegrees < 0.5f) FontStyle.Italic else FontStyle.Normal
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(statusStripBg)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "山海自有归期 · Nocturne",
+                                                    fontFamily = previewFamily,
+                                                    fontWeight = FontWeight(fontWeightValue.coerceIn(300, 800)),
+                                                    fontStyle = previewItalic,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${fontWeight.label}($fontWeightValue) · ${(fontScale * 100).toInt()}% · ${fontSlantDegrees.roundToInt()}°",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(paleVermilion)
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (customFontName != null) "自定义" else fontStyle.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = vermilion,
+                                                )
+                                            }
+                                        }
+
+                                        // 2-Column Font Selectors + Import Custom Font
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { showAppFontDialog = true }
+                                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                            ) {
+                                                Text("软件字体", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Text(fontStyle.label, style = MaterialTheme.typography.labelSmall, color = vermilion)
+                                            }
+                                            Box(modifier = Modifier.width(0.6.dp).height(30.dp).background(hairlineColor))
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { showLyricFontDialog = true }
+                                                    .padding(vertical = 4.dp, horizontal = 10.dp),
+                                            ) {
+                                                Text("歌词字体", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Text(lyricFontStyle.label, style = MaterialTheme.typography.labelSmall, color = vermilion)
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(statusStripBg)
+                                                    .clickable(onClick = onImportCustomFont)
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (customFontName != null) "字体：$customFontName" else "导入本地自定义字体 (.ttf / .otf)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            if (customFontName != null) {
+                                                Text(
+                                                    text = "清除",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = vermilion,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(paleVermilion)
+                                                        .clickable(onClick = onClearCustomFont)
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                )
+                                            }
+                                        }
+
+                                        HorizontalDivider(thickness = 0.6.dp, color = hairlineColor)
+
+                                        SegmentedOptionBar(
+                                            items = AppFontWeight.entries.map { it.label },
+                                            selectedIndex = AppFontWeight.entries.indexOf(fontWeight).coerceAtLeast(0),
+                                            liquidGlassEnabled = liquidGlassEnabled,
+                                            onSelect = { idx -> onSelectFontWeight(AppFontWeight.entries[idx]) },
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text("字重", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            VintageRulerSlider(
+                                                value = fontWeightValue.toFloat(),
+                                                minValue = 200f,
+                                                maxValue = 900f,
+                                                steps = 14,
+                                                onValueChange = { onChangeFontWeightValue(it.roundToInt()) },
+                                                modifier = Modifier.weight(1f).height(30.dp),
+                                            )
+                                            Text("$fontWeightValue", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = vermilion)
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text("A-", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            VintageRulerSlider(
+                                                value = fontScale,
+                                                minValue = 0.85f,
+                                                maxValue = 1.25f,
+                                                steps = 8,
+                                                onValueChange = onChangeFontScale,
+                                                modifier = Modifier.weight(1f).height(30.dp),
+                                            )
+                                            Text("A+", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text("倾斜", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            VintageRulerSlider(
+                                                value = fontSlantDegrees,
+                                                minValue = 0f,
+                                                maxValue = 16f,
+                                                steps = 8,
+                                                onValueChange = onChangeFontSlantDegrees,
+                                                modifier = Modifier.weight(1f).height(30.dp),
+                                            )
+                                            Text("${fontSlantDegrees.roundToInt()}°", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = vermilion)
+                                        }
+
+                                        HorizontalDivider(thickness = 0.6.dp, color = hairlineColor)
+
+                                        Text(
+                                            text = "逐字歌词模式",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            KaraokeLyricMode.entries.forEach { mode ->
+                                                val sel = mode == karaokeLyricMode
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(if (sel) paleVermilion else statusStripBg)
+                                                        .border(0.75.dp, if (sel) vermilion else Color.Transparent, RoundedCornerShape(10.dp))
+                                                        .clickable { onSelectKaraokeLyricMode(mode) }
+                                                        .padding(vertical = 8.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = mode.label,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (sel) vermilion else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(statusStripBg)
+                                                .clickable { showCustomApiDialog = true }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column {
+                                                Text("在线翻译接口", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    text = if (translationSettings.customApiKey.isNotBlank()) "自定义 API (${translationSettings.customModel})" else "公开免费接口 (MyMemory)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = vermilion,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1319,10 +1314,12 @@ fun SettingsScreen(
 
                     }
                 }
+                item(key = "sec_typography") {
+                    Spacer(modifier = Modifier.height(0.dp))
+                }
                 item(key = "sec_library") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Card 5: 曲库管理
-            SettingsSectionHeader("曲库管理", "05", "曲库")
+            SettingsSectionHeader("曲库管理")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -1457,52 +1454,39 @@ fun SettingsScreen(
                 )
                             SettingsDivider()
                             SettingsActionRow(
-                                title = "导出 M3U8 歌单（互通 Windows 版）",
-                                subtitle = "生成标准 .m3u8 播放列表，可直接导入电脑端",
+                                title = "导出 M3U8 歌单",
+                                subtitle = "通用播放列表格式",
                                 value = "导出",
                                 onClick = onExportM3u8,
                             )
                             SettingsDivider()
                             SettingsActionRow(
                                 title = "导入 M3U8 歌单",
-                                subtitle = "从本地 .m3u8 文件自动匹配曲库并生成歌单",
+                                subtitle = "匹配本地曲库",
                                 value = "导入",
                                 onClick = onImportM3u8,
                             )
                             SettingsDivider()
                             SettingsActionRow(
-                                title = "一键全量备份（JSON）",
-                                subtitle = "备份我喜欢的音乐与全部自建歌单",
+                                title = "全量备份",
+                                subtitle = "收藏与歌单 JSON",
                                 value = "备份",
                                 onClick = onExportBackupJson,
                             )
                             SettingsDivider()
                             SettingsActionRow(
-                                title = "从备份恢复（JSON）",
-                                subtitle = "换机或重装后一键恢复珍藏与歌单",
+                                title = "从备份恢复",
+                                subtitle = "导入 JSON 备份",
                                 value = "恢复",
                                 onClick = onImportBackupJson,
                             )
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                SettingsListRow(
-                    label = "导出歌单与收藏备份",
-                    value = "JSON",
-                    onClick = onExportBackup,
-                )
-                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
-                SettingsListRow(
-                    label = "从备份恢复歌单与收藏",
-                    value = "导入",
-                    onClick = onImportBackup,
-                )
             }
 
                     }
                 }
                 item(key = "sec_audio") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Card 6: 播放与音效
-            SettingsSectionHeader("播放与音效", "06", "音效")
+            SettingsSectionHeader("播放与音效")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -1512,7 +1496,7 @@ fun SettingsScreen(
                 SettingsActionIconRow(
                     icon = Icons.Rounded.Equalizer,
                     label = "音频均衡器",
-                    subtitle = "10 段 64-bit 浮点参量均衡器与声学预设",
+                    subtitle = "10 段参量调校",
                     outlineColor = outlineColor,
                     onClick = onOpenEqualizer,
                 )
@@ -1520,7 +1504,7 @@ fun SettingsScreen(
                 SettingsActionIconRow(
                     icon = Icons.Rounded.Timer,
                     label = "睡眠定时关闭",
-                    subtitle = "倒计时结束后自动暂停播放",
+                    subtitle = "倒计时自动暂停",
                     outlineColor = outlineColor,
                     onClick = onOpenSleepTimer,
                 )
@@ -1544,7 +1528,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = "切歌时音量平滑渐入，消除突兀冲击",
+                                text = "平滑渐入防突兀",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1602,7 +1586,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "适度提升人声与细节响度，夜间聆听更饱满",
+                            text = "人声细节更饱满",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1615,22 +1599,22 @@ fun SettingsScreen(
                 }
                 SettingsDivider()
                 SettingsToggleRow(
-                    title = "按输出设备自动记忆 EQ",
-                    subtitle = "蓝牙音频、有线耳机与扬声器分别保存 10 段参量调校",
+                    title = "分设备记忆 EQ",
+                    subtitle = "蓝牙/耳机独立保存",
                     checked = perDeviceEqEnabled,
                     onCheckedChange = onTogglePerDeviceEq,
                 )
                 SettingsDivider()
                 SettingsToggleRow(
-                    title = "ReplayGain 标签响度均衡",
-                    subtitle = "自动解析 FLAC / MP3 响度标签并补偿前级音量",
+                    title = "ReplayGain 响度均衡",
+                    subtitle = "自动补偿前级音量",
                     checked = replayGainEnabled,
                     onCheckedChange = onToggleReplayGain,
                 )
                 SettingsDivider()
                 SettingsToggleRow(
-                    title = "自动解析 CUE 整轨分轨",
-                    subtitle = "支持整轨无损 APE / FLAC / WAV 搭配 .cue 分曲播放",
+                    title = "CUE 整轨分轨",
+                    subtitle = "支持无损分曲播放",
                     checked = cueSupportEnabled,
                     onCheckedChange = onToggleCueSupport,
                 )
@@ -1649,7 +1633,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "切歌、进度滑块与长按提供轻微震动质感",
+                            text = "按键微震动质感",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1675,7 +1659,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "高对比夜墨大字界面与盲操级切歌大圆钮",
+                            text = "高对比大字盲操",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1701,7 +1685,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "欣赏黑胶与 3 行动态字幕时不自动息屏",
+                            text = "聆听时不自动息屏",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1726,7 +1710,7 @@ fun SettingsScreen(
                 item(key = "sec_about") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Card 7: 关于
-            SettingsSectionHeader("关于", "07", "关于")
+            SettingsSectionHeader("关于")
             BookSettingsCard(
                 cardBg = cardBg,
                 outlineColor = outlineColor,
@@ -1819,19 +1803,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showBackgroundDialog) {
-        OptionPickerDialog(
-            title = "选择背景纸色",
-            options = BackgroundStyle.entries.map { it to it.label },
-            selected = backgroundStyle,
-            onSelect = {
-                onSelectBackgroundStyle(it)
-                showBackgroundDialog = false
-            },
-            onDismiss = { showBackgroundDialog = false },
-        )
-    }
-
     if (showSpeedDialog) {
         OptionPickerDialog(
             title = "选择播放倍速",
@@ -1842,19 +1813,6 @@ fun SettingsScreen(
                 showSpeedDialog = false
             },
             onDismiss = { showSpeedDialog = false },
-        )
-    }
-
-    if (showFadeInDialog) {
-        OptionPickerDialog(
-            title = "切歌柔和淡入时长",
-            options = listOf(0 to "关闭", 1 to "1 秒", 2 to "2 秒", 4 to "4 秒"),
-            selected = fadeInSeconds,
-            onSelect = {
-                onSelectFadeInSeconds(it)
-                showFadeInDialog = false
-            },
-            onDismiss = { showFadeInDialog = false },
         )
     }
 
@@ -2054,15 +2012,18 @@ private fun SegmentedOptionBar(
     liquidGlassEnabled: Boolean,
     onSelect: (Int) -> Unit,
 ) {
-    val outerShape = RoundedCornerShape(if (liquidGlassEnabled) 12.dp else 7.dp)
-    val innerShape = RoundedCornerShape(if (liquidGlassEnabled) 9.dp else 5.dp)
+    val trackBg = MaterialTheme.colorScheme.surfaceVariant
+    val selectedBg = MaterialTheme.colorScheme.surface
+    val selectedText = MaterialTheme.colorScheme.primary
+    val outerShape = RoundedCornerShape(if (liquidGlassEnabled) 14.dp else 999.dp)
+    val innerShape = RoundedCornerShape(if (liquidGlassEnabled) 11.dp else 999.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(outerShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(0.6.dp, MaterialTheme.colorScheme.outline, outerShape)
+            .background(trackBg)
             .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         items.forEachIndexed { index, label ->
             val selected = index == selectedIndex
@@ -2070,13 +2031,7 @@ private fun SegmentedOptionBar(
                 modifier = Modifier
                     .weight(1f)
                     .clip(innerShape)
-                    .background(
-                        if (selected) {
-                            if (liquidGlassEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
-                        } else {
-                            Color.Transparent
-                        },
-                    )
+                    .background(if (selected) selectedBg else Color.Transparent)
                     .clickable { onSelect(index) }
                     .padding(vertical = LocalLayoutDensity.current.controlHeightPaddingDp.dp),
                 contentAlignment = Alignment.Center,
@@ -2085,11 +2040,7 @@ private fun SegmentedOptionBar(
                     text = label,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) {
-                        if (liquidGlassEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.background
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color = if (selected) selectedText else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }

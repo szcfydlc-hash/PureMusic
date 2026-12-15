@@ -159,7 +159,7 @@ object BiquadEqEngine {
         activePreampLinear = 10.0.pow(totalPreamp / 20.0)
     }
 
-    private inline fun processSample(xIn: Double, ch: Int): Double {
+    private fun processSample(xIn: Double, ch: Int): Double {
         var y = xIn * activePreampLinear
         val coeffs = activeCoeffs
         for (b in 0 until BAND_COUNT) {

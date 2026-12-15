@@ -58,7 +58,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -123,6 +123,7 @@ import com.puremusic.player.ui.components.EqualizerBottomSheet
 import com.puremusic.player.ui.components.LyricsBottomSheet
 import com.puremusic.player.ui.components.OnlineCoverSearchSheet
 import com.puremusic.player.ui.components.OnlineLyricsSearchSheet
+import com.puremusic.player.ui.components.SmartDedupSheet
 import com.puremusic.player.ui.components.MiniPlayerBar
 import com.puremusic.player.ui.components.liquidGlass
 import com.puremusic.player.ui.components.QueueBottomSheet
@@ -237,6 +238,7 @@ private fun PureMusicApp(
     val cueSupportEnabled by viewModel.cueSupportEnabled.collectAsStateWithLifecycle()
     val showPosterWall by viewModel.showPosterWall.collectAsStateWithLifecycle()
     val showVinylSpectrum by viewModel.showVinylSpectrum.collectAsStateWithLifecycle()
+    val autoMatchSpectrum by viewModel.autoMatchSpectrum.collectAsStateWithLifecycle()
     val v120Scope = rememberCoroutineScope()
 
     val exportM3u8Launcher = rememberLauncherForActivityResult(
@@ -414,6 +416,9 @@ private fun PureMusicApp(
     }
         val isAiPlaylistGenerating by viewModel.isAiPlaylistGenerating.collectAsStateWithLifecycle()
         var showAiOrganizer by remember { mutableStateOf(false) }
+        val duplicateGroups by viewModel.duplicateGroups.collectAsStateWithLifecycle()
+        val isScanningDuplicates by viewModel.isScanningDuplicates.collectAsStateWithLifecycle()
+        var showSmartDedup by remember { mutableStateOf(false) }
         val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
         val lyricSearchResults by viewModel.lyricSearchResults.collectAsStateWithLifecycle()
         val isSearchingLyrics by viewModel.isSearchingLyrics.collectAsStateWithLifecycle()
@@ -780,7 +785,10 @@ private fun PureMusicApp(
                         onOpenEqualizer = { showEqualizer = true },
                         onOpenSleepTimer = { showSleepTimer = true },
                         onOpenThemeSettings = { activeMainTab = MainTab.SETTINGS },
-                        onOpenAiOrganizer = { showAiOrganizer = true },
+                        onOpenSmartDedup = {
+                            viewModel.scanDuplicates()
+                            showSmartDedup = true
+                        },
                         resolveSongsByIds = viewModel::resolveSongsByIds,
                         bottomContentPadding = bottomContentPadding,
                     )
@@ -845,6 +853,7 @@ private fun PureMusicApp(
                 NowPlayingScreen(
                     playerState = playerState,
                     allSongs = allSongs,
+                    albums = albums,
                     lyrics = currentLyrics,
                     lyricFontStyle = lyricFontStyle,
                     liquidGlassEnabled = liquidGlassEnabled,
@@ -855,6 +864,11 @@ private fun PureMusicApp(
                     onSelectSongFromWall = { selectedSong ->
                         val idx = allSongs.indexOfFirst { it.id == selectedSong.id }
                         if (idx >= 0) viewModel.playSongs(allSongs, idx, null)
+                    },
+                    onPlayAlbum = { selectedAlbum ->
+                        if (selectedAlbum.songs.isNotEmpty()) {
+                            viewModel.playSongs(selectedAlbum.songs, 0, null)
+                        }
                     },
                     onTogglePlayPause = viewModel::togglePlayPause,
                     onSkipPrevious = viewModel::skipPrevious,
@@ -891,6 +905,8 @@ private fun PureMusicApp(
                     onToggleShowPosterWall = { viewModel.setShowPosterWall(!showPosterWall) },
                     showVinylSpectrum = showVinylSpectrum,
                     onToggleShowVinylSpectrum = { viewModel.setShowVinylSpectrum(!showVinylSpectrum) },
+                    autoMatchSpectrum = autoMatchSpectrum,
+                    onToggleAutoMatchSpectrum = viewModel::toggleAutoMatchSpectrum,
                     onAdjustLyricOffset = viewModel::adjustCurrentLyricOffset,
                     onResetLyricOffset = viewModel::resetCurrentLyricOffset,
                 )
@@ -902,7 +918,10 @@ private fun PureMusicApp(
                 enter = fadeIn(tween(120)),
                 exit = fadeOut(tween(420)),
             ) {
-                PureMusicSplashOverlay(isDark = backgroundStyle == BackgroundStyle.DEEP_INK)
+                PureMusicSplashOverlay(
+                    isDark = backgroundStyle == BackgroundStyle.DEEP_INK ||
+                        backgroundStyle == BackgroundStyle.MODULAR_ANODIZED,
+                )
             }
         }
 
@@ -999,15 +1018,16 @@ private fun PureMusicApp(
             )
         }
 
-        AnimatedVisibility(
-            visible = showFloatingUndoBar && !showAiOrganizer && (undoableMetaCount > 0 || lastCreatedAiPlaylist != null),
-            enter = fadeIn(tween(200)) + slideInVertically(initialOffsetY = { it / 2 }),
-            exit = fadeOut(tween(180)) + slideOutVertically(targetOffsetY = { it / 2 }),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 148.dp),
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = showFloatingUndoBar && !showAiOrganizer && (undoableMetaCount > 0 || lastCreatedAiPlaylist != null),
+                enter = fadeIn(tween(200)) + slideInVertically(initialOffsetY = { it / 2 }),
+                exit = fadeOut(tween(180)) + slideOutVertically(targetOffsetY = { it / 2 }),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 148.dp),
+            ) {
             val isPlaylistUndo = lastCreatedAiPlaylist != null && undoableMetaCount == 0
             val labelText = if (isPlaylistUndo) {
                 "已创建歌单「${lastCreatedAiPlaylist?.second.orEmpty()}」"
@@ -1050,9 +1070,10 @@ private fun PureMusicApp(
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
+            }
         }
 
-                if (showAiOrganizer) {
+        if (showAiOrganizer) {
             AiLibraryOrganizerSheet(
                 allSongs = allSongs,
                 suggestions = aiSuggestions,
@@ -1069,6 +1090,18 @@ private fun PureMusicApp(
                 onUndoMetadataApply = viewModel::undoLastAiMetadataApply,
                 lastCreatedPlaylistName = lastCreatedAiPlaylist?.second,
                 onUndoCreatedPlaylist = viewModel::undoLastAiPlaylist,
+            )
+        }
+
+        if (showSmartDedup) {
+            SmartDedupSheet(
+                groups = duplicateGroups,
+                isScanning = isScanningDuplicates,
+                onDismiss = { showSmartDedup = false },
+                onRescan = viewModel::scanDuplicates,
+                onConfirmDelete = { targets ->
+                    requestBatchDeleteSongs(targets)
+                },
             )
         }
 
@@ -1179,7 +1212,7 @@ private fun PureMusicBottomNavBar(
     val items: List<Pair<MainTab, ImageVector>> = listOf(
         MainTab.LIBRARY to Icons.Rounded.LibraryMusic,
         MainTab.ALBUMS to Icons.Rounded.Album,
-        MainTab.PLAYLISTS to Icons.Rounded.QueueMusic,
+        MainTab.PLAYLISTS to Icons.AutoMirrored.Rounded.QueueMusic,
         MainTab.SETTINGS to Icons.Rounded.Settings,
     )
     val tabInteractions = remember { List(4) { MutableInteractionSource() } }

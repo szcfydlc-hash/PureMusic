@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MusicRepository(private val context: Context) {
 
     private val albumArtBaseUri: Uri = Uri.parse("content://media/external/audio/albumart")
-    private val audioExtensions = setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "ape")
+    private val audioExtensions = setOf("mp3", "flac", "wav", "m4a", "alac", "aac", "ogg", "opus", "wma", "ape", "aiff", "aif", "mka")
 
     suspend fun triggerMediaScanAndLoad(): List<Song> = withContext(Dispatchers.IO) {
         val roots = listOf(

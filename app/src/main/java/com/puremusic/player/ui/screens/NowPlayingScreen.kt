@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.puremusic.player.ui.screens
 
 import androidx.core.view.WindowCompat
@@ -64,7 +66,10 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,7 +79,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.graphics.Path
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Settings
@@ -97,7 +102,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.puremusic.player.ui.theme.LocalHapticEnabled
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -124,6 +128,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.puremusic.player.ui.components.VinylHorologyVernierSpectrum
+import com.puremusic.player.ui.components.VinylSeismographSpectrum
+import com.puremusic.player.ui.components.computeSeismographAudioLevels
+import com.puremusic.player.ui.components.drawPrecisionAcousticSpectrum
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.core.spring
@@ -152,6 +160,7 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.puremusic.player.data.model.Album
 import com.puremusic.player.data.model.ImmersionLyricStyle
 import com.puremusic.player.data.model.SpectrumStyle
 import com.puremusic.player.data.model.LyricFontStyle
@@ -160,11 +169,14 @@ import com.puremusic.player.data.model.PlayerUiState
 import com.puremusic.player.data.model.RepeatMode
 import com.puremusic.player.data.model.Song
 import com.puremusic.player.ui.components.AlbumArtwork
+import com.puremusic.player.ui.components.ModularMiniSpectrumPreview
+import com.puremusic.player.ui.components.ModularTurntablePlayerScreen
 import com.puremusic.player.ui.components.formatCountdown
 import com.puremusic.player.ui.components.formatDuration
 import com.puremusic.player.ui.theme.DynamicColorExtractor
 import com.puremusic.player.service.AudioSpectrumBus
 import com.puremusic.player.ui.theme.DynamicSongPalette
+import com.puremusic.player.ui.theme.LocalModularTheme
 import kotlinx.coroutines.isActive
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -172,6 +184,7 @@ import kotlinx.coroutines.isActive
 fun NowPlayingScreen(
     playerState: PlayerUiState,
     allSongs: List<Song>,
+    albums: List<Album> = emptyList(),
     lyrics: List<LyricLine>,
     lyricFontStyle: LyricFontStyle,
     liquidGlassEnabled: Boolean,
@@ -180,6 +193,7 @@ fun NowPlayingScreen(
     sleepTimerRemainingMs: Long?,
     onClose: () -> Unit,
     onSelectSongFromWall: (Song) -> Unit,
+    onPlayAlbum: (Album) -> Unit = {},
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -212,10 +226,15 @@ fun NowPlayingScreen(
     onToggleShowPosterWall: () -> Unit = {},
     showVinylSpectrum: Boolean = true,
     onToggleShowVinylSpectrum: () -> Unit = {},
+    autoMatchSpectrum: Boolean = false,
+    onToggleAutoMatchSpectrum: () -> Unit = {},
     onAdjustLyricOffset: (Long) -> Unit = {},
     onResetLyricOffset: () -> Unit = {},
 ) {
     var showFullLyrics by remember { mutableStateOf(false) }
+    var showVisualSheet by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+    val modularSpec = LocalModularTheme.current
     BackHandler {
         if (showFullLyrics) showFullLyrics = false else onClose()
     }
@@ -488,6 +507,59 @@ fun NowPlayingScreen(
                             onTranslateLyrics = onTranslateLyrics,
                             onOpenFullLyrics = { showFullLyrics = true },
                         )
+                    } else if (modularSpec != null) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ModularTurntablePlayerScreen(
+                                spec = modularSpec,
+                                song = song,
+                                allSongs = allSongs,
+                                albums = albums,
+                                playerState = playerState,
+                                audioSpec = audioSpec,
+                                spectrumStyle = spectrumStyle,
+                                dynamicAccent = animatedAccent,
+                                isFavorite = isFavorite,
+                                showVinylSpectrum = showVinylSpectrum,
+                                autoMatchSpectrum = autoMatchSpectrum,
+                                vinylAngleDegrees = vinylAngle.value,
+                                onClose = onClose,
+                                onSelectSong = onSelectSongFromWall,
+                                onPlayAlbum = onPlayAlbum,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSkipPrevious = onSkipPrevious,
+                                onSkipNext = onSkipNext,
+                                onSeekTo = onSeekTo,
+                                onToggleShuffle = onToggleShuffle,
+                                onCycleRepeat = onCycleRepeat,
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleShowVinylSpectrum = onToggleShowVinylSpectrum,
+                                onToggleAutoMatchSpectrum = onToggleAutoMatchSpectrum,
+                                onOpenVisualSheet = { showVisualSheet = true },
+                                onOpenLyrics = { showFullLyrics = true },
+                                onOpenQueue = onOpenQueue,
+                                onOpenMoreMenu = { moreMenuExpanded = true },
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .statusBarsPadding()
+                                    .padding(top = 48.dp, end = 12.dp),
+                            ) {
+                                NowPlayingMoreDropdown(
+                                    expanded = moreMenuExpanded,
+                                    onDismiss = { moreMenuExpanded = false },
+                                    song = song,
+                                    sleepTimerRemainingMs = sleepTimerRemainingMs,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onOpenCoverSearch = onOpenCoverSearch,
+                                    onOpenLyricsSearch = onOpenLyricsSearch,
+                                    onOpenSleepTimer = onOpenSleepTimer,
+                                    onToggleCarMode = onToggleCarMode,
+                                    onOpenSettings = onOpenSettings,
+                                    onOpenEqualizer = onOpenEqualizer,
+                                )
+                            }
+                        }
                     } else {
                 Column(
                     modifier = Modifier
@@ -514,6 +586,7 @@ fun NowPlayingScreen(
                         onLongPressVinyl = { onOpenCoverSearch(song) },
                         showPosterWall = showPosterWall,
                         showVinylSpectrum = showVinylSpectrum,
+                        vinylSpectrumAccent = if (isDarkTheme) activeAccentColor else Color(0xFFC2A673),
                         spectrumStyle = spectrumStyle,
                         spectrumBands = liveVinylSpectrumBands,
                         isPlaying = playerState.isPlaying,
@@ -822,32 +895,22 @@ fun NowPlayingScreen(
 
                             IconButton(onClick = onOpenQueue) {
                                 Icon(
-                                    imageVector = Icons.Rounded.QueueMusic,
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                     contentDescription = "播放队列",
                                     tint = primaryTextColor.copy(alpha = 0.82f),
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
 
-                            IconButton(onClick = onOpenEqualizer) {
+                            IconButton(onClick = { showVisualSheet = true }) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "音效与均衡器",
-                                    tint = primaryTextColor.copy(alpha = 0.82f),
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "视觉与动效",
+                                    tint = if (showVinylSpectrum) animatedAccent else primaryTextColor.copy(alpha = 0.82f),
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
 
-                            IconButton(onClick = { showFullLyrics = !showFullLyrics }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lyrics,
-                                    contentDescription = "歌词",
-                                    tint = if (lyrics.isNotEmpty()) animatedAccent else primaryTextColor.copy(alpha = 0.82f),
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-
-                            var moreMenuExpanded by remember { mutableStateOf(false) }
                             Box {
                                 IconButton(onClick = { moreMenuExpanded = true }) {
                                     Icon(
@@ -857,96 +920,18 @@ fun NowPlayingScreen(
                                         modifier = Modifier.size(22.dp),
                                     )
                                 }
-                                DropdownMenu(
+                                NowPlayingMoreDropdown(
                                     expanded = moreMenuExpanded,
-                                    onDismissRequest = { moreMenuExpanded = false },
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (showPosterWall) "隐藏唱片墙背景" else "显示唱片墙背景") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onToggleShowPosterWall()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(if (showVinylSpectrum) "隐藏黑胶环形频谱" else "显示黑胶环形频谱") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onToggleShowVinylSpectrum()
-                                        },
-                                    )
-                                    if (showVinylSpectrum) {
-                                        val radialLabel = when (spectrumStyle) {
-                                            SpectrumStyle.SILK_RIBBON -> "流云丝带"
-                                            SpectrumStyle.HARMONIC_STRINGS -> "声波年轮"
-                                            SpectrumStyle.DOT_MATRIX -> "静水光涟"
-                                            SpectrumStyle.INK_MOUNTAIN -> "水墨声山"
-                                        }
-                                        DropdownMenuItem(
-                                            text = { Text("环形频谱：$radialLabel · 切换") },
-                                            onClick = {
-                                                val all = SpectrumStyle.entries
-                                                val next = all[(all.indexOf(spectrumStyle) + 1) % all.size]
-                                                onSelectSpectrumStyle(next)
-                                            },
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text("添加到歌单") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onAddToPlaylist(song)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("更换 / 搜索封面") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onOpenCoverSearch(song)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("搜索 / 匹配歌词") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onOpenLyricsSearch(song)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (sleepTimerRemainingMs != null) {
-                                                    "睡眠定时 (${formatCountdown(sleepTimerRemainingMs)})"
-                                                } else {
-                                                    "睡眠定时关闭"
-                                                },
-                                            )
-                                        },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onOpenSleepTimer()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("车机驾驶模式") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onToggleCarMode(true)
-                                        },
-                                    )
-                                    HorizontalDivider(
-                                        thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("外观与全部设置") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            onOpenSettings()
-                                        },
-                                    )
-                                }
+                                    onDismiss = { moreMenuExpanded = false },
+                                    song = song,
+                                    sleepTimerRemainingMs = sleepTimerRemainingMs,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onOpenCoverSearch = onOpenCoverSearch,
+                                    onOpenLyricsSearch = onOpenLyricsSearch,
+                                    onOpenSleepTimer = onOpenSleepTimer,
+                                    onToggleCarMode = onToggleCarMode,
+                                    onOpenSettings = onOpenSettings,
+                                )
                             }
                         }
                     }
@@ -955,6 +940,271 @@ fun NowPlayingScreen(
                 }
             }
         }
+
+        if (showVisualSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showVisualSheet = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // 1. Compact Header + Inline Master Spectrum Switch
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "视觉与动效",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "环形频谱",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Switch(
+                                checked = showVinylSpectrum,
+                                onCheckedChange = { onToggleShowVinylSpectrum() },
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = 0.84f
+                                    scaleY = 0.84f
+                                },
+                            )
+                        }
+                    }
+
+                    // 2. Single-Row 4-Column Thumb-Zone Spectrum Selector
+                    val spectrumOptions = listOf(
+                        Triple(SpectrumStyle.SILK_RIBBON, "01", "环形地震"),
+                        Triple(SpectrumStyle.DOT_MATRIX, "02", "克拉尼沙"),
+                        Triple(SpectrumStyle.INK_MOUNTAIN, "03", "星盘游丝"),
+                        Triple(SpectrumStyle.HARMONIC_STRINGS, "04", "张力琴弦"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        spectrumOptions.forEach { (style, _, label) ->
+                            val selected = spectrumStyle == style && showVinylSpectrum
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) animatedAccent.copy(alpha = 0.13f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    )
+                                    .border(
+                                        width = if (selected) 1.25.dp else 0.7.dp,
+                                        color = if (selected) animatedAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.26f),
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable {
+                                        if (!showVinylSpectrum) onToggleShowVinylSpectrum()
+                                        onSelectSpectrumStyle(style)
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ModularMiniSpectrumPreview(
+                                    style = style,
+                                    isDark = isDarkTheme,
+                                    modifier = Modifier.size(54.dp),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) animatedAccent else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Single-Row 3-Pill Quick Toggles & Lyrics Entry
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val quickPills = listOf(
+                            Triple("智能匹配", autoMatchSpectrum, onToggleAutoMatchSpectrum),
+                            Triple("唱片墙", showPosterWall, onToggleShowPosterWall),
+                        )
+                        quickPills.forEach { (title, active, onClick) ->
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (active) animatedAccent.copy(alpha = 0.12f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    )
+                                    .border(
+                                        width = if (active) 1.1.dp else 0.7.dp,
+                                        color = if (active) animatedAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable(onClick = onClick)
+                                    .padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) animatedAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) animatedAccent else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f))
+                                .border(
+                                    width = 0.7.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .clickable {
+                                    showVisualSheet = false
+                                    showFullLyrics = true
+                                }
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = null,
+                                tint = animatedAccent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "沉浸歌词",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingMoreDropdown(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    song: Song,
+    sleepTimerRemainingMs: Long?,
+    onAddToPlaylist: (Song) -> Unit,
+    onOpenCoverSearch: (Song) -> Unit,
+    onOpenLyricsSearch: (Song) -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onToggleCarMode: (Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenEqualizer: (() -> Unit)? = null,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        if (onOpenEqualizer != null) {
+            DropdownMenuItem(
+                text = { Text("调音台均衡器") },
+                onClick = {
+                    onDismiss()
+                    onOpenEqualizer()
+                },
+            )
+        }
+        DropdownMenuItem(
+            text = { Text("添加到歌单") },
+            onClick = {
+                onDismiss()
+                onAddToPlaylist(song)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("更换 / 搜索封面") },
+            onClick = {
+                onDismiss()
+                onOpenCoverSearch(song)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("搜索 / 匹配歌词") },
+            onClick = {
+                onDismiss()
+                onOpenLyricsSearch(song)
+            },
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    if (sleepTimerRemainingMs != null) {
+                        "睡眠定时 (${formatCountdown(sleepTimerRemainingMs)})"
+                    } else {
+                        "睡眠定时关闭"
+                    },
+                )
+            },
+            onClick = {
+                onDismiss()
+                onOpenSleepTimer()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("车机驾驶模式") },
+            onClick = {
+                onDismiss()
+                onToggleCarMode(true)
+            },
+        )
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+        )
+        DropdownMenuItem(
+            text = { Text("外观与全部设置") },
+            onClick = {
+                onDismiss()
+                onOpenSettings()
+            },
+        )
     }
 }
 
@@ -1444,6 +1694,7 @@ private fun InteractivePosterWallHeader(
     onLongPressVinyl: () -> Unit = {},
     showPosterWall: Boolean = true,
     showVinylSpectrum: Boolean = true,
+    vinylSpectrumAccent: Color = accentColor,
     spectrumStyle: SpectrumStyle = SpectrumStyle.SILK_RIBBON,
     spectrumBands: FloatArray = FloatArray(32),
     isPlaying: Boolean = false,
@@ -1653,7 +1904,7 @@ private fun InteractivePosterWallHeader(
                         spectrumStyle = spectrumStyle,
                         spectrumBands = spectrumBands,
                         isPlaying = isPlaying,
-                        accentColor = accentColor,
+                        accentColor = vinylSpectrumAccent,
                         isDarkTheme = isDarkTheme,
                         discSize = animatedDiscSize,
                     )
@@ -2536,52 +2787,33 @@ private fun EditorialFullScreenLyricsView(
 private fun AudioSpecStamp(
     spec: AudioTechSpec,
     accentColor: Color,
-    outlineColor: Color,
+    @Suppress("UNUSED_PARAMETER") outlineColor: Color,
     secondaryTextColor: Color,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.35f
     val hiResColor = if (isDark) Color(0xFFE6C896) else accentColor
-    val hiResBg = if (isDark) hiResColor.copy(alpha = 0.12f) else accentColor.copy(alpha = 0.10f)
-    val hiResBorder = if (isDark) hiResColor.copy(alpha = 0.62f) else accentColor.copy(alpha = 0.55f)
-    val specBg = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Transparent
-    val specBorder = if (isDark) Color.White.copy(alpha = 0.24f) else outlineColor.copy(alpha = 0.85f)
-    val specText = if (isDark) Color(0xFFEDE6DA).copy(alpha = 0.88f) else secondaryTextColor
+    val specText = if (isDark) Color(0xFFEDE6DA).copy(alpha = 0.82f) else secondaryTextColor
 
-    val stampShape = RoundedCornerShape(5.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (spec.isHiRes) {
-            Box(
-                modifier = Modifier
-                    .clip(stampShape)
-                    .background(hiResBg)
-                    .border(0.7.dp, hiResBorder, stampShape)
-                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
-            ) {
-                Text(
-                    text = "Hi-Res",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 12.sp),
-                    color = hiResColor,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .clip(stampShape)
-                .background(specBg)
-                .border(0.7.dp, specBorder, stampShape)
-                .padding(horizontal = 7.dp, vertical = 1.5.dp),
-        ) {
             Text(
-                text = spec.displayText,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 12.sp),
-                color = specText,
-                maxLines = 1,
+                text = "HI-RES ·",
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.6.sp),
+                color = hiResColor,
+                fontWeight = FontWeight.Bold,
             )
         }
+        Text(
+            text = spec.displayText,
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = specText,
+            maxLines = 1,
+        )
     }
 }
 
@@ -3192,25 +3424,6 @@ private fun MinimalistCarModeView(
 }
 
 
-private class WaterRippleState(
-    var age: Float = 0f,
-    val maxAge: Float = 2.2f,
-    val strength: Float = 0.5f,
-    val shimmerStart: Float = 0f,
-    val seed: Float = 0f,
-)
-
-private class InkMoteState(
-    var ang: Float,
-    var r: Float,
-    val vr: Float,
-    val vang: Float,
-    val sizePx: Float,
-    val isAccent: Boolean,
-    var age: Float = 0f,
-    val maxAge: Float = 1.4f,
-)
-
 @Composable
 private fun RadialVinylSpectrumCanvas(
     spectrumStyle: SpectrumStyle,
@@ -3222,449 +3435,109 @@ private fun RadialVinylSpectrumCanvas(
 ) {
     val barCount = 72
     val smoothed = remember { FloatArray(barCount) { 0f } }
-    val waterRipples = remember { mutableListOf<WaterRippleState>() }
-    val inkMotes = remember { mutableListOf<InkMoteState>() }
-    var rippleCooldown by remember { mutableFloatStateOf(0f) }
     var smoothedBeat by remember { mutableFloatStateOf(0f) }
     var phase by remember { mutableFloatStateOf(0f) }
     var frameTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(isPlaying, spectrumStyle) {
         var lastNanos = 0L
-        var rng = 1337
-        fun nextRand(): Float {
-            rng = (rng * 1103515245 + 12345) and 0x7fffffff
-            return (rng and 0xffff) / 65535f
-        }
         while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
+            withFrameNanos { now ->
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
 
-                // Live real-time 256-pt FFT bands & bass-flux beatEnergy directly from AudioSpectrumBus
                 val liveBands = AudioSpectrumBus.bands.value
                 val liveBeat = if (isPlaying) AudioSpectrumBus.beatEnergy.value.coerceIn(0f, 1f) else 0f
                 val beatCoeff = if (liveBeat > smoothedBeat) (dt * 36f).coerceIn(0.24f, 0.85f) else (dt * 7.5f).coerceIn(0.06f, 0.26f)
                 smoothedBeat += (liveBeat - smoothedBeat) * beatCoeff
 
-                phase += dt * (if (isPlaying) (0.72f + smoothedBeat * 1.45f) else 0.06f)
+                phase += dt * (if (isPlaying) (0.85f + smoothedBeat * 0.75f) else 0.0f)
 
-                val halfCount = barCount / 2
                 val srcLen = liveBands.size.coerceAtLeast(1)
+                val sectorLen = (barCount / 6).coerceAtLeast(1)
                 for (i in 0 until barCount) {
-                    val mirrorIdx = if (i < halfCount) i else (barCount - 1 - i)
-                    val normPos = mirrorIdx.toFloat() / (halfCount - 1).coerceAtLeast(1)
-                    val fIdx = (normPos * (srcLen - 1) * 0.88f).coerceIn(0f, (srcLen - 1).toFloat())
+                    val sec = i / sectorLen
+                    val posInSec = i % sectorLen
+                    val mirrored = if (sec % 2 == 0) posInSec else (sectorLen - 1 - posInSec)
+                    val normPos = mirrored.toFloat() / (sectorLen - 1).coerceAtLeast(1)
+                    val fIdx = (normPos * (srcLen - 1) * 0.86f).coerceIn(0f, (srcLen - 1).toFloat())
                     val i0 = fIdx.toInt()
                     val i1 = (i0 + 1).coerceAtMost(srcLen - 1)
                     val frac = fIdx - i0
 
+                    val fallback = spectrumBands.getOrElse(i % spectrumBands.size.coerceAtLeast(1)) { 0f }
                     val raw = if (isPlaying) {
-                        val interp = (liveBands[i0] * (1f - frac) + liveBands[i1] * frac).coerceIn(0f, 1f)
+                        val interp = maxOf(liveBands[i0] * (1f - frac) + liveBands[i1] * frac, fallback).coerceIn(0f, 1f)
                         (kotlin.math.sqrt(interp) * (1.05f + normPos * 0.35f)).coerceIn(0f, 1f)
                     } else {
                         0f
                     }
-                    // Snappy attack + lively bounce decay
                     val coeff = if (raw > smoothed[i]) (dt * 44f).coerceIn(0.28f, 0.86f) else (dt * 10.5f).coerceIn(0.08f, 0.32f)
                     smoothed[i] = smoothed[i] + (raw - smoothed[i]) * coeff
                 }
-
-                // Update Still Water Ripples (静水光涟)
-                if (spectrumStyle == SpectrumStyle.DOT_MATRIX) {
-                    rippleCooldown = (rippleCooldown - dt).coerceAtLeast(0f)
-                    if (isPlaying && rippleCooldown <= 0f && waterRipples.size < 6) {
-                        val strong = smoothedBeat > 0.30f
-                        waterRipples.add(
-                            WaterRippleState(
-                                age = 0f,
-                                maxAge = if (strong) 1.95f else 2.50f,
-                                strength = if (strong) (0.62f + smoothedBeat * 0.38f).coerceAtMost(1f) else 0.44f,
-                                shimmerStart = nextRand() * 6.283185f,
-                                seed = nextRand() * 6.283185f,
-                            ),
-                        )
-                        rippleCooldown = if (strong) 0.36f else 0.68f
-                    }
-                    val itR = waterRipples.iterator()
-                    while (itR.hasNext()) {
-                        val rp = itR.next()
-                        rp.age += dt
-                        if (rp.age >= rp.maxAge) itR.remove()
-                    }
-                } else if (waterRipples.isNotEmpty()) {
-                    waterRipples.clear()
-                }
-
-                // Update Ink Mountain Motes (水墨声山 · 飞白微粒)
-                if (spectrumStyle == SpectrumStyle.INK_MOUNTAIN) {
-                    if (isPlaying && smoothedBeat > 0.40f && inkMotes.size < 20 && nextRand() < 0.45f) {
-                        inkMotes.add(
-                            InkMoteState(
-                                ang = nextRand() * 6.283185f,
-                                r = 0.25f + nextRand() * 0.35f,
-                                vr = 0.28f + nextRand() * 0.34f,
-                                vang = (nextRand() - 0.5f) * 0.24f,
-                                sizePx = 1.2f + nextRand() * 1.6f,
-                                isAccent = nextRand() < 0.55f,
-                                age = 0f,
-                                maxAge = 1.0f + nextRand() * 0.7f,
-                            ),
-                        )
-                    }
-                    val itM = inkMotes.iterator()
-                    while (itM.hasNext()) {
-                        val m = itM.next()
-                        m.age += dt
-                        if (m.age >= m.maxAge) {
-                            itM.remove()
-                        } else {
-                            m.r += m.vr * dt
-                            m.ang += m.vang * dt
-                        }
-                    }
-                } else if (inkMotes.isNotEmpty()) {
-                    inkMotes.clear()
-                }
-
                 frameTick++
             }
         }
     }
 
-    // 3-Color System: Album Cover Dynamic Primary (luminance-guarded) + Lighter Cool Black (#383C42 / #C8CCD2) + Clean Cool Grey (#969BA3 / #737882)
-    val primaryInk = if (isDarkTheme) Color(0xFFC8CCD2) else Color(0xFF383C42)
-    val softInk = if (isDarkTheme) Color(0xFF737882) else Color(0xFF969BA3)
+    val primaryInk = if (isDarkTheme) Color(0xFFEFECE6) else Color(0xFF1A1816)
     val luma = 0.299f * accentColor.red + 0.587f * accentColor.green + 0.114f * accentColor.blue
     val poeticAccent = when {
-        !isDarkTheme && luma > 0.62f -> androidx.compose.ui.graphics.lerp(accentColor, Color(0xFF383C42), 0.42f)
-        isDarkTheme && luma < 0.36f -> androidx.compose.ui.graphics.lerp(accentColor, Color(0xFFE6E8EC), 0.45f)
+        !isDarkTheme && luma > 0.62f -> androidx.compose.ui.graphics.lerp(accentColor, Color(0xFF1A1816), 0.42f)
+        isDarkTheme && luma < 0.36f -> androidx.compose.ui.graphics.lerp(accentColor, Color(0xFFEFECE6), 0.45f)
         else -> accentColor
     }
 
-    Canvas(modifier = Modifier.size(discSize * 1.54f)) {
+    if (spectrumStyle == SpectrumStyle.SILK_RIBBON) {
+        val vinylR = with(androidx.compose.ui.platform.LocalDensity.current) { discSize.toPx() / 2f }
+        val (audioLevel, highFreqEnergy) = computeSeismographAudioLevels(smoothed, isPlaying)
+        @Suppress("UNUSED_EXPRESSION")
+        frameTick
+        VinylSeismographSpectrum(
+            audioLevel = audioLevel,
+            highFreqEnergy = highFreqEnergy,
+            isPlaying = isPlaying,
+            isDarkTheme = isDarkTheme,
+            vinylRadiusPx = vinylR,
+            accentColor = poeticAccent,
+            modifier = Modifier.size(discSize * 1.66f),
+        )
+        return
+    }
+
+    if (spectrumStyle == SpectrumStyle.INK_MOUNTAIN) {
+        val vinylR = with(androidx.compose.ui.platform.LocalDensity.current) { discSize.toPx() / 2f }
+        @Suppress("UNUSED_EXPRESSION")
+        frameTick
+        VinylHorologyVernierSpectrum(
+            bands = smoothed,
+            beatEnergy = smoothedBeat,
+            isPlaying = isPlaying,
+            isDarkTheme = isDarkTheme,
+            vinylRadiusPx = vinylR,
+            accentColor = poeticAccent,
+            modifier = Modifier.size(discSize * 1.66f),
+        )
+        return
+    }
+
+    Canvas(modifier = Modifier.size(discSize * 1.66f)) {
         val tickRead = frameTick
         if (tickRead < 0) return@Canvas
 
         val cx = size.width / 2f
         val cy = size.height / 2f
         val discR = discSize.toPx() / 2f
-        // Explicit First Ring with clean 12dp breathing gap outside the black vinyl disc
-        val anchorR = discR + 12.dp.toPx()
-        val maxSpan = ((size.minDimension / 2f) - anchorR - 6.dp.toPx()).coerceAtLeast(22.dp.toPx())
-        val p = phase
-        val beat = smoothedBeat
-
-        // Whisper-soft outer gallery aura starting strictly outside anchorR
-        val auraR = anchorR + maxSpan * (0.72f + beat * 0.26f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.0f to Color.Transparent,
-                0.24f to poeticAccent.copy(alpha = (if (isDarkTheme) 0.13f else 0.06f) + beat * 0.08f),
-                1.0f to Color.Transparent,
-                center = Offset(cx, cy),
-                radius = auraR.coerceAtLeast(anchorR + 8f),
-            ),
-            radius = auraR.coerceAtLeast(anchorR + 8f),
+        drawPrecisionAcousticSpectrum(
+            style = spectrumStyle,
             center = Offset(cx, cy),
+            discRadiusPx = discR,
+            bands = smoothed,
+            isPlaying = isPlaying,
+            timeSec = phase,
+            inkColor = primaryInk,
+            accentColor = poeticAccent,
+            isDark = isDarkTheme,
         )
-
-        // ==================== FIRST RING (无刻度渐变色柔光定界环 · 封面主色 ↔ 浅墨黑 ↔ 清雅灰) ====================
-        val haloOuterR = anchorR + 4.dp.toPx()
-        val innerStop = ((anchorR - 4.dp.toPx()) / haloOuterR).coerceIn(0.1f, 0.92f)
-        val midStop = (anchorR / haloOuterR).coerceIn(innerStop + 0.02f, 0.98f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.0f to Color.Transparent,
-                innerStop to Color.Transparent,
-                midStop to poeticAccent.copy(alpha = ((if (isDarkTheme) 0.22f else 0.15f) + beat * 0.14f).coerceIn(0f, 0.45f)),
-                1.0f to Color.Transparent,
-                center = Offset(cx, cy),
-                radius = haloOuterR,
-            ),
-            radius = haloOuterR,
-            center = Offset(cx, cy),
-        )
-        val ringAlpha = ((if (isDarkTheme) 0.84f else 0.76f) + beat * 0.16f).coerceIn(0f, 0.96f)
-        // 4.5dp silky ceramic/enamel sweep-gradient boundary ring (matches approved mockup 1:1)
-        drawCircle(
-            brush = Brush.sweepGradient(
-                0.00f to poeticAccent.copy(alpha = ringAlpha),
-                0.30f to primaryInk.copy(alpha = if (isDarkTheme) 0.62f else 0.52f),
-                0.56f to softInk.copy(alpha = if (isDarkTheme) 0.48f else 0.38f),
-                0.80f to primaryInk.copy(alpha = if (isDarkTheme) 0.68f else 0.56f),
-                1.00f to poeticAccent.copy(alpha = ringAlpha),
-                center = Offset(cx, cy),
-            ),
-            radius = anchorR,
-            center = Offset(cx, cy),
-            style = Stroke(width = 4.5.dp.toPx()),
-        )
-        // Subtle 0.6dp glossy inner edge sheen for porcelain-like depth
-        drawCircle(
-            color = Color.White.copy(alpha = if (isDarkTheme) 0.18f else 0.42f),
-            radius = anchorR - 1.6.dp.toPx(),
-            center = Offset(cx, cy),
-            style = Stroke(width = 0.65.dp.toPx()),
-        )
-
-        when (spectrumStyle) {
-            SpectrumStyle.SILK_RIBBON -> {
-                // 1. 流云丝带 · 围绕第一圈 360° 闭环交织双绸带（工笔细线描边 + EvenOdd 镂空不糊内圈）
-                val segs = 96
-                val ribbons = arrayOf(
-                    // (dir, speed, baseOffDp, maxWDp, waveFreq, isAccent)
-                    floatArrayOf( 1f, 0.22f, 2f, 18f, 5f, 0f),
-                    floatArrayOf(-1f, 0.30f, 4f, 13f, 6f, 1f),
-                )
-                for (rIdx in ribbons.indices) {
-                    val cfg = ribbons[rIdx]
-                    val col = if (cfg[5] > 0.5f) poeticAccent else primaryInk
-                    val fillA = if (cfg[5] > 0.5f) (if (isDarkTheme) 0.36f else 0.28f) else (if (isDarkTheme) 0.30f else 0.22f)
-                    val edgeA = if (cfg[5] > 0.5f) (if (isDarkTheme) 0.90f else 0.82f) else (if (isDarkTheme) 0.82f else 0.72f)
-
-                    val outerPts = Array(segs) { Offset.Zero }
-                    val innerPts = Array(segs) { Offset.Zero }
-                    for (s in 0 until segs) {
-                        val t = s.toFloat() / segs
-                        val ang = t * (2.0 * kotlin.math.PI) + p * cfg[1] * cfg[0]
-                        val bIdx = (t * barCount).toInt().coerceIn(0, barCount - 1)
-                        val sharpE = Math.pow(smoothed[bIdx].toDouble(), 1.15).toFloat()
-                        val bounce = kotlin.math.sin(t * 2.0 * kotlin.math.PI * cfg[4] + p * 2.4 * cfg[0] + rIdx * 1.9).toFloat()
-                        val swell = 0.42f + 0.58f * kotlin.math.abs(kotlin.math.cos(t * 2.0 * kotlin.math.PI * (cfg[4] - 2f) - p * 1.6 * cfg[0]).toFloat())
-                        val floatDist = cfg[2].dp.toPx() + (0.08f + sharpE * 0.72f) * (maxSpan * 0.56f) * (0.55f + 0.45f * bounce)
-                        val ribbonW = (2.5.dp.toPx() + sharpE * cfg[3].dp.toPx() + beat * 6.dp.toPx()) * swell
-
-                        val rIn = anchorR + floatDist.coerceAtLeast(1f)
-                        val rOut = rIn + ribbonW
-                        val cosA = kotlin.math.cos(ang).toFloat()
-                        val sinA = kotlin.math.sin(ang).toFloat()
-                        innerPts[s] = Offset(cx + cosA * rIn, cy + sinA * rIn)
-                        outerPts[s] = Offset(cx + cosA * rOut, cy + sinA * rOut)
-                    }
-
-                    val outerPath = Path().apply {
-                        moveTo((outerPts[segs - 1].x + outerPts[0].x) / 2f, (outerPts[segs - 1].y + outerPts[0].y) / 2f)
-                        for (s in 0 until segs) {
-                            val c = outerPts[s]; val n = outerPts[(s + 1) % segs]
-                            quadraticTo(c.x, c.y, (c.x + n.x) / 2f, (c.y + n.y) / 2f)
-                        }
-                        close()
-                    }
-                    val innerPath = Path().apply {
-                        moveTo((innerPts[segs - 1].x + innerPts[0].x) / 2f, (innerPts[segs - 1].y + innerPts[0].y) / 2f)
-                        for (s in 0 until segs) {
-                            val c = innerPts[s]; val n = innerPts[(s + 1) % segs]
-                            quadraticTo(c.x, c.y, (c.x + n.x) / 2f, (c.y + n.y) / 2f)
-                        }
-                        close()
-                    }
-                    val ribbonFillPath = Path().apply {
-                        fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-                        addPath(outerPath)
-                        addPath(innerPath)
-                    }
-
-                    drawPath(
-                        path = ribbonFillPath,
-                        brush = Brush.radialGradient(
-                            0.0f to col.copy(alpha = fillA * 0.48f),
-                            0.55f to col.copy(alpha = (fillA * (0.88f + beat * 0.35f)).coerceAtMost(0.68f)),
-                            1.0f to col.copy(alpha = fillA * 0.12f),
-                            center = Offset(cx, cy),
-                            radius = (anchorR + maxSpan).coerceAtLeast(anchorR + 8f),
-                        ),
-                    )
-                    drawPath(path = outerPath, color = col.copy(alpha = edgeA), style = Stroke(width = 0.90.dp.toPx()))
-                    drawPath(path = innerPath, color = col.copy(alpha = edgeA * 0.45f), style = Stroke(width = 0.60.dp.toPx()))
-                }
-            }
-
-            SpectrumStyle.HARMONIC_STRINGS -> {
-                // 2. 声波年轮 · 4 条发丝级 360° 跳跃驻波音环（浅墨黑 + 封面主色 + 清雅灰）
-                val segs = 112
-                val ringCfgs = arrayOf(
-                    // (bStartFrac, bEndFrac, offDp, strokeDp, alpha, colIdx, dir, freq)
-                    floatArrayOf(0.00f, 0.25f, 3f,  1.10f, 0.84f, 0f,  1f, 6f),
-                    floatArrayOf(0.22f, 0.58f, 9f,  0.95f, 0.94f, 1f, -1f, 8f),
-                    floatArrayOf(0.55f, 0.92f, 15f, 0.72f, 0.76f, 2f,  1f, 10f),
-                    floatArrayOf(0.10f, 0.45f, 21f, 0.58f, 0.50f, 2f, -1f, 12f),
-                )
-                for (ring in ringCfgs.indices) {
-                    val cfg = ringCfgs[ring]
-                    val sB = (cfg[0] * (barCount / 2)).toInt()
-                    val eB = (cfg[1] * (barCount / 2)).toInt().coerceAtLeast(sB + 1)
-                    var sum = 0f
-                    for (k in sB until eB) sum += smoothed[k]
-                    val bandAvg = (sum / (eB - sB)).coerceIn(0f, 1f)
-                    val col = when (cfg[5].toInt()) {
-                        1 -> poeticAccent
-                        2 -> softInk
-                        else -> primaryInk
-                    }
-
-                    val pts = Array(segs) { s ->
-                        val t = s.toFloat() / segs
-                        val ang = t * (2.0 * kotlin.math.PI) + p * (0.14 + ring * 0.05) * cfg[6]
-                        val bIdx = (t * barCount).toInt().coerceIn(0, barCount - 1)
-                        val localE = Math.pow(smoothed[bIdx].toDouble(), 1.15).toFloat()
-                        val wave = kotlin.math.sin(t * 2.0 * kotlin.math.PI * cfg[7] + p * (2.6 + ring * 0.55) * cfg[6]).toFloat()
-                        val overtone = kotlin.math.cos(t * 2.0 * kotlin.math.PI * (cfg[7] + 3f) - p * 1.9 * cfg[6]).toFloat() * 0.35f
-                        val disp = ((0.06f + bandAvg * 0.28f + localE * 0.72f) * (maxSpan * 0.78f) * (0.50f + 0.50f * (wave + overtone) * 0.78f)).coerceAtLeast(0f)
-                        val r = anchorR + cfg[2].dp.toPx() + disp
-                        Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
-                    }
-                    val path = Path().apply {
-                        moveTo((pts[segs - 1].x + pts[0].x) / 2f, (pts[segs - 1].y + pts[0].y) / 2f)
-                        for (s in 0 until segs) {
-                            val c = pts[s]; val n = pts[(s + 1) % segs]
-                            quadraticTo(c.x, c.y, (c.x + n.x) / 2f, (c.y + n.y) / 2f)
-                        }
-                        close()
-                    }
-                    drawPath(
-                        path = path,
-                        color = col.copy(alpha = (cfg[4] * (0.58f + bandAvg * 0.42f)).coerceIn(0f, 0.96f)),
-                        style = Stroke(width = cfg[3].dp.toPx()),
-                    )
-                }
-            }
-
-            SpectrumStyle.DOT_MATRIX -> {
-                // 3. 静水光涟 · 从第一圈向外荡开的 360° 细腻液态水波 + 封面主色微澜
-                val segs = 96
-                for (rp in waterRipples) {
-                    val prog = (rp.age / rp.maxAge).coerceIn(0f, 1f)
-                    val ease = 1f - Math.pow((1f - prog).toDouble(), 2.2).toFloat()
-                    val baseRingR = anchorR + 1.5.dp.toPx() + ease * maxSpan
-                    val fade = kotlin.math.sin((prog * 6.0f).coerceAtMost(1f) * (kotlin.math.PI / 2.0)).toFloat() *
-                        Math.pow((1f - prog).toDouble(), 1.45).toFloat()
-
-                    val pts = Array(segs) { s ->
-                        val t = s.toFloat() / segs
-                        val ang = t * (2.0 * kotlin.math.PI)
-                        val bIdx = (t * barCount).toInt().coerceIn(0, barCount - 1)
-                        val fluid = Math.pow(smoothed[bIdx].toDouble(), 1.15).toFloat() * 5.2.dp.toPx() * (1f - prog * 0.45f) +
-                            kotlin.math.sin(ang * 6.0 + rp.seed + p * 2.2).toFloat() * (1.2.dp.toPx() * (1f - prog))
-                        val r = baseRingR + fluid
-                        Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
-                    }
-                    val path = Path().apply {
-                        moveTo((pts[segs - 1].x + pts[0].x) / 2f, (pts[segs - 1].y + pts[0].y) / 2f)
-                        for (s in 0 until segs) {
-                            val c = pts[s]; val n = pts[(s + 1) % segs]
-                            quadraticTo(c.x, c.y, (c.x + n.x) / 2f, (c.y + n.y) / 2f)
-                        }
-                        close()
-                    }
-                    drawPath(
-                        path = path,
-                        color = softInk.copy(alpha = ((if (isDarkTheme) 0.18f else 0.14f) * fade * rp.strength).coerceIn(0f, 0.45f)),
-                        style = Stroke(width = 2.0.dp.toPx() * (1f - prog * 0.35f)),
-                    )
-                    drawPath(
-                        path = path,
-                        color = primaryInk.copy(alpha = ((if (isDarkTheme) 0.56f else 0.44f) * fade * rp.strength).coerceIn(0f, 0.78f)),
-                        style = Stroke(width = 0.80.dp.toPx() * (1f - prog * 0.30f)),
-                    )
-
-                    val gSegs = 22
-                    val glintStart = rp.shimmerStart.toDouble() + prog * 0.85
-                    val glintSpan = 1.25
-                    var prevG: Offset? = null
-                    for (g in 0..gSegs) {
-                        val u = g.toFloat() / gSegs
-                        val tap = kotlin.math.sin(u * kotlin.math.PI).toFloat().coerceAtLeast(0f)
-                        val ang = glintStart + u * glintSpan
-                        val normAng = (((ang % (2.0 * kotlin.math.PI)) + 2.0 * kotlin.math.PI) % (2.0 * kotlin.math.PI)) / (2.0 * kotlin.math.PI)
-                        val bIdx = (normAng * barCount).toInt().coerceIn(0, barCount - 1)
-                        val fluid = Math.pow(smoothed[bIdx].toDouble(), 1.15).toFloat() * 5.2.dp.toPx() * (1f - prog * 0.45f) +
-                            kotlin.math.sin(ang * 6.0 + rp.seed + p * 2.2).toFloat() * (1.2.dp.toPx() * (1f - prog))
-                        val r = baseRingR + fluid
-                        val pt = Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
-                        if (prevG != null) {
-                            drawLine(
-                                color = poeticAccent.copy(alpha = (0.78f * fade * tap * rp.strength).coerceIn(0f, 0.90f)),
-                                start = prevG,
-                                end = pt,
-                                strokeWidth = 1.0.dp.toPx() * tap,
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                        prevG = pt
-                    }
-                }
-            }
-
-            SpectrumStyle.INK_MOUNTAIN -> {
-                // 4. 水墨声山 · 围绕第一圈向外拔起的 360° 宋画水墨远山（内圈 EvenOdd 彻底镂空留白 + 封面主色细脊）
-                val samples = 96
-                val scales = floatArrayOf(1.04f, 0.78f, 0.52f)
-                val innerCutout = Path().apply {
-                    addOval(androidx.compose.ui.geometry.Rect(cx - anchorR, cy - anchorR, cx + anchorR, cy + anchorR))
-                }
-                for (layer in 0 until 3) {
-                    val sc = scales[layer]
-                    val rotShift = p * (0.12 + layer * 0.05) * (if (layer == 1) -1.0 else 1.0)
-                    val pts = Array(samples) { s ->
-                        val t = s.toFloat() / samples
-                        val ang = t * (2.0 * kotlin.math.PI) + rotShift
-                        val bIdx = (t * barCount).toInt().coerceIn(0, barCount - 1)
-                        val sharpFft = Math.pow(smoothed[bIdx].toDouble(), 1.15).toFloat()
-                        val ridge = 0.48f + 0.52f * kotlin.math.abs(kotlin.math.sin(t * 2.0 * kotlin.math.PI * (4 + layer * 2) + p * (0.85 + layer * 0.25) * (if (layer == 1) -1.0 else 1.0)).toFloat())
-                        val h = (3.dp.toPx() + (0.10f + sharpFft * 0.96f + beat * 0.26f) * maxSpan * 0.96f * ridge) * sc
-                        val r = anchorR + h
-                        Offset(cx + kotlin.math.cos(ang).toFloat() * r, cy + kotlin.math.sin(ang).toFloat() * r)
-                    }
-                    val outerPath = Path().apply {
-                        moveTo((pts[samples - 1].x + pts[0].x) / 2f, (pts[samples - 1].y + pts[0].y) / 2f)
-                        for (s in 0 until samples) {
-                            val c = pts[s]; val n = pts[(s + 1) % samples]
-                            quadraticTo(c.x, c.y, (c.x + n.x) / 2f, (c.y + n.y) / 2f)
-                        }
-                        close()
-                    }
-                    val fillPath = Path().apply {
-                        fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-                        addPath(outerPath)
-                        addPath(innerCutout)
-                    }
-
-                    val washR = anchorR + maxSpan * sc
-                    val innerA = when (layer) {
-                        0 -> if (isDarkTheme) 0.26f else 0.20f
-                        1 -> if (isDarkTheme) 0.38f else 0.30f
-                        else -> if (isDarkTheme) 0.50f else 0.40f
-                    }
-                    val layerCol = if (layer == 0) softInk else primaryInk
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.radialGradient(
-                            0.0f to layerCol.copy(alpha = innerA),
-                            0.68f to layerCol.copy(alpha = innerA * 0.40f),
-                            1.0f to Color.Transparent,
-                            center = Offset(cx, cy),
-                            radius = washR.coerceAtLeast(anchorR + 8f),
-                        ),
-                    )
-                    when (layer) {
-                        0 -> drawPath(path = outerPath, color = softInk.copy(alpha = (0.42f + beat * 0.28f).coerceIn(0f, 0.78f)), style = Stroke(width = 0.75.dp.toPx()))
-                        1 -> drawPath(path = outerPath, color = poeticAccent.copy(alpha = (0.74f + beat * 0.24f).coerceIn(0f, 0.96f)), style = Stroke(width = 1.0.dp.toPx()))
-                        else -> drawPath(path = outerPath, color = primaryInk.copy(alpha = (0.46f + beat * 0.24f).coerceIn(0f, 0.78f)), style = Stroke(width = 0.72.dp.toPx()))
-                    }
-                }
-
-                for (m in inkMotes) {
-                    val mp = (m.age / m.maxAge).coerceIn(0f, 1f)
-                    val a = (kotlin.math.sin(mp * kotlin.math.PI).toFloat() * 0.88f).coerceIn(0f, 0.92f)
-                    val rr = anchorR + m.r * maxSpan
-                    drawCircle(
-                        color = (if (m.isAccent) poeticAccent else primaryInk).copy(alpha = a),
-                        radius = (m.sizePx * (1f - mp * 0.3f)).dp.toPx() * 0.70f,
-                        center = Offset(cx + kotlin.math.cos(m.ang.toDouble()).toFloat() * rr, cy + kotlin.math.sin(m.ang.toDouble()).toFloat() * rr),
-                    )
-                }
-            }
-        }
     }
 }

@@ -28,6 +28,7 @@ import android.widget.Toast
 import com.puremusic.player.data.model.KaraokeLyricMode
 import com.puremusic.player.data.model.TranslationSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import com.puremusic.player.data.model.SpectrumStyle
 import com.puremusic.player.data.model.LyricFontStyle
@@ -47,8 +48,13 @@ import org.json.JSONObject
 import java.util.Locale
 import java.io.File
 import com.puremusic.player.data.model.SortOrder
+import com.puremusic.player.data.repository.DuplicateDetector
+import com.puremusic.player.data.repository.DuplicateGroup
+import com.puremusic.player.data.repository.ForgottenTrack
+import com.puremusic.player.data.repository.ForgottenTracksFinder
 import com.puremusic.player.data.repository.LyricsRepository
 import com.puremusic.player.data.repository.MusicRepository
+import com.puremusic.player.data.repository.SpectrumAutoMatcher
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.media.MediaMetadataRetriever
@@ -94,6 +100,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var audioSpecJob: Job? = null
     private var replayGainJob: Job? = null
     private var lastReplayGainSongId: Long? = null
+    private var lastAutoMatchedSpectrumSongId: Long? = null
 
     private fun Song.toMediaItem(): MediaItem {
         val builder = MediaItem.Builder()
@@ -203,7 +210,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val fontStyle: StateFlow<AppFontStyle> = playlistRepository.fontStyleFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = AppFontStyle.SANS,
+        initialValue = AppFontStyle.MONOSPACE,
     )
 
     val lyricFontStyle: StateFlow<LyricFontStyle> = playlistRepository.lyricFontStyleFlow.stateIn(
@@ -393,6 +400,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = true,
     )
 
+    val autoMatchSpectrum: StateFlow<Boolean> = playlistRepository.autoMatchSpectrumFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = false,
+    )
+
     val karaokeLyricMode: StateFlow<KaraokeLyricMode> = playlistRepository.karaokeLyricModeFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -450,26 +463,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return if (normG != s.genre) s.copy(genre = normG) else s
     }
 
-    private fun normalizeGenreLabel(raw: String): String {
-        val g = raw.trim()
-        if (g.isBlank()) return ""
-        val low = g.lowercase()
-        return when {
-            low in setOf("ost", "soundtrack", "original soundtrack", "film score", "score", "anime", "tv soundtrack", "原声", "原声带", "影视原声", "电影原声", "游戏原声", "动漫原声") ||
-                "soundtrack" in low || "原声" in low -> "OST"
-            low in setOf("pop", "mandopop", "cantopop", "c-pop", "j-pop", "k-pop", "chinese pop", "华语流行", "流行音乐", "欧美流行", "日韩流行", "流行") -> "流行"
-            low in setOf("rock", "alternative", "indie", "indie rock", "metal", "punk", "hard rock", "摇滚乐", "独立摇滚", "摇滚") -> "摇滚"
-            low in setOf("r&b", "r&b/soul", "soul", "rnb", "neo-soul", "节奏布鲁斯", "灵魂乐") -> "R&B"
-            low in setOf("jazz", "smooth jazz", "bossa nova", "爵士乐", "爵士") -> "爵士"
-            low in setOf("classical", "orchestral", "symphony", "古典音乐", "交响乐", "古典") -> "古典"
-            low in setOf("electronic", "edm", "dance", "house", "techno", "synthpop", "电音", "舞曲", "电子音乐", "电子") -> "电子"
-            low in setOf("folk", "acoustic", "singer/songwriter", "country", "民谣吉他", "乡村", "校园民谣", "民谣") -> "民谣"
-            low in setOf("hip-hop", "hip hop", "hip-hop/rap", "rap", "trap", "嘻哈", "饶舌", "说唱") -> "说唱"
-            low in setOf("instrumental", "new age", "easy listening", "ambient", "piano", "轻音乐", "器乐", "钢琴曲", "纯音乐") -> "纯音乐"
-            low in setOf("古风", "国风", "中国风", "戏腔") -> "古风"
-            else -> g
-        }
-    }
+    private fun normalizeGenreLabel(raw: String): String =
+        com.puremusic.player.data.repository.GenreNormalizer.normalize(raw)
 
     // Active songs after applying custom covers + metadata overrides + folder exclusions + short-audio filter + sort
     val allSongs: StateFlow<List<Song>> = combine(
@@ -572,6 +567,31 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyMap(),
     )
 
+    val forgottenTracks: StateFlow<List<ForgottenTrack>> = combine(
+        allSongs,
+        playlistRepository.playCountsFlow,
+        playlistRepository.lastPlayedAtFlow,
+        playlistRepository.recentSongIdsFlow,
+    ) { songs, counts, lastPlayed, recentIds ->
+        ForgottenTracksFinder.findForgottenTracks(
+            songs = songs,
+            playCounts = counts,
+            lastPlayedAtMs = lastPlayed,
+            recentSongIds = recentIds,
+            limit = 5,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+    )
+
+    private val _duplicateGroups = MutableStateFlow<List<DuplicateGroup>>(emptyList())
+    val duplicateGroups: StateFlow<List<DuplicateGroup>> = _duplicateGroups.asStateFlow()
+
+    private val _isScanningDuplicates = MutableStateFlow(false)
+    val isScanningDuplicates: StateFlow<Boolean> = _isScanningDuplicates.asStateFlow()
+
     private val _playerState = MutableStateFlow(PlayerUiState())
     val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
 
@@ -645,11 +665,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val songTitle = _playerState.value.currentSong?.title ?: "当前曲目"
+            val currentSong = _playerState.value.currentSong
+            val songTitle = currentSong?.title ?: "当前曲目"
+            val cause = error.cause
+            android.util.Log.e(
+                "PureMusicPlayer",
+                "onPlayerError: code=${error.errorCodeName}(${error.errorCode}), " +
+                    "song=$songTitle, uri=${currentSong?.contentUri}, " +
+                    "cause=${cause?.javaClass?.name}: ${cause?.message}",
+                error,
+            )
+            if (cause != null) {
+                android.util.Log.e("PureMusicPlayer", "onPlayerError cause stack:", cause)
+            }
             Toast.makeText(
                 getApplication(),
-                "无法解码「$songTitle」，请检查音频文件是否损坏",
-                Toast.LENGTH_SHORT,
+                "无法解码「$songTitle」(${error.errorCodeName})，请检查音频文件或日志",
+                Toast.LENGTH_LONG,
             ).show()
             syncPlayerSnapshot()
         }
@@ -1239,6 +1271,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { playlistRepository.setShowVinylSpectrum(enabled) }
     }
 
+    fun toggleAutoMatchSpectrum() {
+        val next = !autoMatchSpectrum.value
+        viewModelScope.launch {
+            playlistRepository.setAutoMatchSpectrum(next)
+            if (next) {
+                _playerState.value.currentSong?.let { song ->
+                    lastAutoMatchedSpectrumSongId = song.id
+                    playlistRepository.setSpectrumStyle(SpectrumAutoMatcher.matchSpectrumStyle(song))
+                }
+            }
+        }
+    }
+
+    fun scanDuplicates() {
+        if (_isScanningDuplicates.value) return
+        viewModelScope.launch {
+            _isScanningDuplicates.value = true
+            val snapshot = allSongs.value
+            val groups = withContext(Dispatchers.IO) {
+                DuplicateDetector.detectDuplicates(snapshot)
+            }
+            _duplicateGroups.value = groups
+            _isScanningDuplicates.value = false
+        }
+    }
+
     fun setKaraokeLyricMode(mode: KaraokeLyricMode) {
         viewModelScope.launch { playlistRepository.setKaraokeLyricMode(mode) }
     }
@@ -1582,6 +1640,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _customCovers.update { it - song.id }
             _metaOverrides.update { it - song.id }
             _rawSongs.update { list -> list.filterNot { it.id == song.id } }
+            _duplicateGroups.update { groups ->
+                groups.mapNotNull { g ->
+                    val remaining = g.items.filterNot { it.song.id == song.id }
+                    if (remaining.size < 2) null else g.copy(
+                        items = remaining,
+                        recommendedKeepId = remaining.first().song.id,
+                    )
+                }
+            }
 
             // Remove from active MediaController queue safely
             val controller = mediaController
@@ -1716,6 +1783,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     BiquadEqEngine.setReplayGainDb(0f)
+                }
+            }
+            if (currentSong.id != lastAutoMatchedSpectrumSongId) {
+                lastAutoMatchedSpectrumSongId = currentSong.id
+                if (autoMatchSpectrum.value) {
+                    setSpectrumStyle(SpectrumAutoMatcher.matchSpectrumStyle(currentSong))
                 }
             }
             if (controller.isPlaying && currentSong.id != lastRecordedPlaySongId) {
@@ -1920,7 +1993,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _customFontName.value = null
             _customFontVersion.value += 1
             if (fontStyle.value == AppFontStyle.CUSTOM) {
-                playlistRepository.setFontStyle(AppFontStyle.SANS)
+                playlistRepository.setFontStyle(AppFontStyle.MONOSPACE)
             }
             if (lyricFontStyle.value == LyricFontStyle.CUSTOM) {
                 playlistRepository.setLyricFontStyle(LyricFontStyle.SANS)

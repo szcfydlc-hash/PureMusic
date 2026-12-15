@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -76,9 +77,8 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
@@ -105,7 +105,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -239,7 +239,7 @@ fun LibraryScreen(
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenThemeSettings: () -> Unit,
-    onOpenAiOrganizer: () -> Unit = {},
+    onOpenSmartDedup: () -> Unit = {},
     resolveSongsByIds: (List<Long>) -> List<Song>,
     bottomContentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
@@ -461,32 +461,6 @@ fun LibraryScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-
-                        if (activeMainTab == MainTab.LIBRARY || activeMainTab == MainTab.ALBUMS) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .border(0.75.dp, outlineColor, RoundedCornerShape(16.dp))
-                                    .clickable { onOpenAiOrganizer() }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "AI 整理",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "AI 整理",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
@@ -851,12 +825,6 @@ fun LibraryScreen(
                                             if (activeGenreFilter) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                         )
-                                        .border(
-                                            0.75.dp,
-                                            if (activeGenreFilter) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                            else outlineColor.copy(alpha = 0.65f),
-                                            genreChipShape,
-                                        )
                                         .clickable {
                                             if (effectiveSelectedGenre != null && !genreBarExpanded) {
                                                 genreBarExpanded = true
@@ -966,6 +934,7 @@ fun LibraryScreen(
                             MainTab.LIBRARY -> when (subTab) {
                                 LibrarySubTab.SONGS -> SongsTabContent(
                                     songs = displayedSongs,
+                                    albums = if (effectiveSelectedGenre == null && searchQuery.isBlank()) albums else emptyList(),
                                     playerTheme = playerTheme,
                                     usePosterGrid = usePosterGrid,
                                     gridColumns = songGridColumns,
@@ -1140,7 +1109,7 @@ private fun TabletLeftSidebar(
     val navItems = listOf(
         MainTab.LIBRARY to Icons.Rounded.LibraryMusic,
         MainTab.ALBUMS to Icons.Rounded.Album,
-        MainTab.PLAYLISTS to Icons.Rounded.QueueMusic,
+        MainTab.PLAYLISTS to Icons.AutoMirrored.Rounded.QueueMusic,
         MainTab.SETTINGS to Icons.Rounded.Settings,
     )
 
@@ -1344,6 +1313,7 @@ private fun TabletLeftSidebar(
 @Composable
 private fun SongsTabContent(
     songs: List<Song>,
+    albums: List<Album> = emptyList(),
     playerTheme: PlayerTheme,
     usePosterGrid: Boolean,
     gridColumns: Int,
@@ -1582,7 +1552,7 @@ private fun SongsTabContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlaylistAdd,
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
                             contentDescription = "批量加歌单",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(21.dp),
@@ -2429,7 +2399,7 @@ private fun PlaylistsTabContent(
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Rounded.QueueMusic,
+                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                         modifier = Modifier.size(26.dp),
@@ -2806,7 +2776,7 @@ private fun ListeningReportView(
                         Spacer(modifier = Modifier.height(10.dp))
                         topArtists.forEachIndexed { idx, (artist, cnt) ->
                             val frac = (cnt.toFloat() / maxArtistPlays.toFloat()).coerceIn(0.08f, 1f)
-                            val coverUri = artist.songs.firstOrNull { it.albumArtUri != null }?.albumArtUri
+                            val coverUri = artist.songs.firstOrNull()?.albumArtUri
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

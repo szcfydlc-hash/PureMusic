@@ -37,6 +37,104 @@ import kotlin.math.tan
 val CinnabarRed = Color(0xFFA9321E)
 val ForestGreen = Color(0xFF2F5D50)
 
+data class ModularThemeSpec(
+    val isDark: Boolean,
+    val chassisHi: Color,
+    val chassis: Color,
+    val chassisLo: Color,
+    val deck: Color,
+    val bay: Color,
+    val recess: Color,
+    val capTop: Color,
+    val capBot: Color,
+    val ink: Color,
+    val ink2: Color,
+    val ink3: Color,
+    val etchDark: Color,
+    val etchLight: Color,
+    val orange: Color,
+    val orangeHi: Color,
+    val orangeLo: Color,
+    val specRay: Color,
+    val specSoft: Color,
+    val wellTop: Color = bay,
+    val wellBot: Color = bay,
+    val deckTop: Color = deck,
+    val deckBot: Color = deck,
+    val drawerTop: Color = chassisHi,
+    val drawerBot: Color = chassisLo,
+    val bayTop: Color = recess,
+    val bayBot: Color = deck,
+    val slotBot: Color = chassis,
+    val ledGlow: Color = Color(0xFFE2623B),
+)
+
+private val ModularAluSpec = ModularThemeSpec(
+    isDark = false,
+    chassisHi = Color(0xFFEAE8E2),
+    chassis = Color(0xFFDFDCD4),
+    chassisLo = Color(0xFFD1CDC3),
+    deck = Color(0xFFEBE7DE),
+    bay = Color(0xFFF1EEE6),
+    recess = Color(0xFFB8B3A8),
+    capTop = Color(0xFFF5F3EE),
+    capBot = Color(0xFFCECAC0),
+    ink = Color(0xFF1D1C1A),
+    ink2 = Color(0xFF5D5952),
+    ink3 = Color(0xFF8C877E),
+    etchDark = Color(0x291D1C1A),
+    etchLight = Color(0xC7FFFFFF),
+    orange = Color(0xFFD45932),
+    orangeHi = Color(0xFFE77149),
+    orangeLo = Color(0xFFB44421),
+    specRay = Color(0xD41D1C1A),
+    specSoft = Color(0x5246433E),
+    wellTop = Color(0xFFF5F2EB),
+    wellBot = Color(0xFFEBE7DE),
+    deckTop = Color(0xFFDFDCD4),
+    deckBot = Color(0xFFD4D0C6),
+    drawerTop = Color(0xFFE8E4DB),
+    drawerBot = Color(0xFFDBD6CB),
+    bayTop = Color(0xFFD5D0C5),
+    bayBot = Color(0xFFE2DDD3),
+    slotBot = Color(0xFFCFCBC1),
+    ledGlow = Color(0xFFE2623B),
+)
+
+private val ModularAnodizedSpec = ModularThemeSpec(
+    isDark = true,
+    chassisHi = Color(0xFF2D2B28),
+    chassis = Color(0xFF201E1C),
+    chassisLo = Color(0xFF151412),
+    deck = Color(0xFF272522),
+    bay = Color(0xFF161513),
+    recess = Color(0xFF090908),
+    capTop = Color(0xFF3A3732),
+    capBot = Color(0xFF1A1816),
+    ink = Color(0xFFEFEAE0),
+    ink2 = Color(0xFF9C968B),
+    ink3 = Color(0xFF6B665E),
+    etchDark = Color(0xB8000000),
+    etchLight = Color(0x1CFFFFFF),
+    orange = Color(0xFFD45932),
+    orangeHi = Color(0xFFE77149),
+    orangeLo = Color(0xFFB44421),
+    specRay = Color(0xE6EFEAE0),
+    specSoft = Color(0x47EFEAE0),
+    wellTop = Color(0xFF191816),
+    wellBot = Color(0xFF121110),
+    deckTop = Color(0xFF272522),
+    deckBot = Color(0xFF1C1A18),
+    drawerTop = Color(0xFF272522),
+    drawerBot = Color(0xFF1A1816),
+    bayTop = Color(0xFF121110),
+    bayBot = Color(0xFF1B1917),
+    slotBot = Color(0xFF161513),
+    ledGlow = Color(0xFFE2623B),
+)
+
+val LocalModularTheme = compositionLocalOf<ModularThemeSpec?> { null }
+
 private data class PaperPalette(
     val bg: Color,
     val card: Color,
@@ -47,61 +145,26 @@ private data class PaperPalette(
     val outline: Color,
 )
 
-// Distinct, authentic dyed archival paper tones (~92% lightness so 宣纸浅色 is unmistakably distinct from 素白纸 #FFFFFF!)
+// Unified archival warm rice-paper surface system so every accent ink (red/blue/green/ochre/ink)
+// sits cleanly on refined museum paper without cold blue/mint tint clashes.
 private fun lightPaperFor(accent: AppAccentColor): PaperPalette = when (accent) {
-    AppAccentColor.PRUSSIAN_BLUE -> PaperPalette(
-        bg = Color(0xFFE6EDF7),
-        card = Color(0xFFF5F8FC),
-        variant = Color(0xFFD8E3F2),
-        high = Color(0xFFCBD8EB),
-        ink = Color(0xFF151C26),
-        muted = Color(0xFF536173),
-        outline = Color(0xFFC3D2E6),
-    )
-    AppAccentColor.PINE_GREEN -> PaperPalette(
-        bg = Color(0xFFE7F0EC),
-        card = Color(0xFFF5FAF8),
-        variant = Color(0xFFD8E7E0),
-        high = Color(0xFFCADDD4),
-        ink = Color(0xFF14201B),
-        muted = Color(0xFF50635B),
-        outline = Color(0xFFC2D6CD),
-    )
-    AppAccentColor.CINNABAR_RED -> PaperPalette(
-        bg = Color(0xFFF5F0E6),
-        card = Color(0xFFFBF8F2),
-        variant = Color(0xFFECE5D8),
-        high = Color(0xFFE3DACB),
-        ink = Color(0xFF1F1C18),
-        muted = Color(0xFF7A7267),
-        outline = Color(0xFFDFD7C8),
-    )
-    AppAccentColor.WALNUT_SEPIA -> PaperPalette(
-        bg = Color(0xFFEFE7DA),
-        card = Color(0xFFFAF6EE),
-        variant = Color(0xFFE3D7C4),
-        high = Color(0xFFD9C9B2),
-        ink = Color(0xFF211B15),
-        muted = Color(0xFF695D50),
-        outline = Color(0xFFD5C6B2),
-    )
-    AppAccentColor.ANTIQUE_OCHRE -> PaperPalette(
-        bg = Color(0xFFF2ECD9),
-        card = Color(0xFFFAF7EE),
-        variant = Color(0xFFE6DEC5),
-        high = Color(0xFFDCD2B4),
-        ink = Color(0xFF211D13),
-        muted = Color(0xFF69614E),
-        outline = Color(0xFFD8CEB2),
-    )
     AppAccentColor.PURE_INK -> PaperPalette(
-        bg = Color(0xFFEBEAE6),
-        card = Color(0xFFF7F6F3),
-        variant = Color(0xFFDFDDD7),
-        high = Color(0xFFD4D2CB),
-        ink = Color(0xFF181817),
-        muted = Color(0xFF5E5D59),
-        outline = Color(0xFFCFCDC6),
+        bg = Color(0xFFF1F0EC),
+        card = Color(0xFFFCFBF9),
+        variant = Color(0xFFE7E5DF),
+        high = Color(0xFFDDDAD3),
+        ink = Color(0xFF1A1918),
+        muted = Color(0xFF686560),
+        outline = Color(0xFFDFDDD6),
+    )
+    else -> PaperPalette(
+        bg = Color(0xFFF2EFE9),
+        card = Color(0xFFFCFBF8),
+        variant = Color(0xFFEAE5DC),
+        high = Color(0xFFE0D9CD),
+        ink = Color(0xFF1E1C1A),
+        muted = Color(0xFF6E6960),
+        outline = Color(0xFFE2DCD1),
     )
 }
 
@@ -192,24 +255,88 @@ fun PureMusicTheme(
     customFontVersion: Int = 0,
     content: @Composable () -> Unit,
 ) {
+    val systemDark = isSystemInDarkTheme()
     val useDark = when (backgroundStyle) {
-        BackgroundStyle.DEEP_INK -> true
-        BackgroundStyle.SYSTEM -> isSystemInDarkTheme()
-        BackgroundStyle.WARM_PAPER, BackgroundStyle.PURE_WHITE -> false
+        BackgroundStyle.DEEP_INK, BackgroundStyle.MODULAR_ANODIZED -> true
+        BackgroundStyle.SYSTEM, BackgroundStyle.MODULAR_SYSTEM -> systemDark
+        BackgroundStyle.WARM_PAPER, BackgroundStyle.PURE_WHITE, BackgroundStyle.MODULAR_ALU -> false
     }
 
-    val primaryAccent = if (accentColor == AppAccentColor.PURE_INK && useDark) {
-        Color(0xFFDCDCDC)
-    } else {
-        Color(accentColor.colorHex)
-    }
-    val onPrimaryColor = if (accentColor == AppAccentColor.PURE_INK && useDark) {
-        Color(0xFF111112)
-    } else {
-        Color(0xFFFCFBF7)
+    val modularSpec: ModularThemeSpec? = when (backgroundStyle) {
+        BackgroundStyle.MODULAR_ALU -> ModularAluSpec
+        BackgroundStyle.MODULAR_ANODIZED -> ModularAnodizedSpec
+        BackgroundStyle.MODULAR_SYSTEM -> if (systemDark) ModularAnodizedSpec else ModularAluSpec
+        else -> null
     }
 
-    val colorScheme = if (useDark) {
+    val primaryAccent = when {
+        modularSpec != null -> modularSpec.orange
+        accentColor == AppAccentColor.PURE_INK && useDark -> Color(0xFFDCDCDC)
+        else -> Color(accentColor.colorHex)
+    }
+    val onPrimaryColor = when {
+        modularSpec != null -> Color(0xFFFFFFFF)
+        accentColor == AppAccentColor.PURE_INK && useDark -> Color(0xFF111112)
+        else -> Color(0xFFFCFBF7)
+    }
+
+    val colorScheme = if (modularSpec != null) {
+        if (modularSpec.isDark) {
+            darkColorScheme(
+                primary = modularSpec.orange,
+                onPrimary = Color.White,
+                primaryContainer = modularSpec.orange.copy(alpha = 0.22f),
+                onPrimaryContainer = modularSpec.ink,
+                secondary = modularSpec.ink2,
+                onSecondary = modularSpec.chassis,
+                secondaryContainer = modularSpec.deck,
+                onSecondaryContainer = modularSpec.ink,
+                tertiary = modularSpec.orangeHi,
+                onTertiary = Color.White,
+                background = modularSpec.chassis,
+                onBackground = modularSpec.ink,
+                surface = modularSpec.deck,
+                onSurface = modularSpec.ink,
+                surfaceVariant = modularSpec.bay,
+                onSurfaceVariant = modularSpec.ink2,
+                surfaceTint = Color.Transparent,
+                surfaceContainerLowest = modularSpec.bay,
+                surfaceContainerLow = modularSpec.deck,
+                surfaceContainer = modularSpec.deck,
+                surfaceContainerHigh = modularSpec.chassisHi,
+                surfaceContainerHighest = modularSpec.capBot,
+                outline = modularSpec.etchDark,
+                outlineVariant = modularSpec.etchLight,
+            )
+        } else {
+            lightColorScheme(
+                primary = modularSpec.orange,
+                onPrimary = Color.White,
+                primaryContainer = modularSpec.orange.copy(alpha = 0.14f),
+                onPrimaryContainer = modularSpec.ink,
+                secondary = modularSpec.ink2,
+                onSecondary = Color.White,
+                secondaryContainer = modularSpec.deck,
+                onSecondaryContainer = modularSpec.ink,
+                tertiary = modularSpec.orangeLo,
+                onTertiary = Color.White,
+                background = modularSpec.chassis,
+                onBackground = modularSpec.ink,
+                surface = modularSpec.bay,
+                onSurface = modularSpec.ink,
+                surfaceVariant = modularSpec.deck,
+                onSurfaceVariant = modularSpec.ink2,
+                surfaceTint = Color.Transparent,
+                surfaceContainerLowest = modularSpec.bay,
+                surfaceContainerLow = modularSpec.bay,
+                surfaceContainer = modularSpec.deck,
+                surfaceContainerHigh = modularSpec.chassis,
+                surfaceContainerHighest = modularSpec.recess,
+                outline = modularSpec.etchDark,
+                outlineVariant = modularSpec.etchLight,
+            )
+        }
+    } else if (useDark) {
         val p = darkPaperFor(accentColor)
         darkColorScheme(
             primary = primaryAccent,
@@ -368,6 +495,7 @@ fun PureMusicTheme(
         LocalHapticEnabled provides hapticEnabled,
         LocalCustomFontVersion provides customFontVersion,
         LocalAppFontWeightValue provides clampedWeight,
+        LocalModularTheme provides modularSpec,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

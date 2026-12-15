@@ -6,10 +6,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -73,18 +75,21 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
+            @Suppress("DEPRECATION")
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(true)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(SpectrumAudioProcessor()))
                     .build()
             }
-        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        }
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this, createExtractorsFactory())
         val player = ExoPlayer.Builder(this, renderersFactory)
@@ -115,6 +120,21 @@ class PlaybackService : MediaSessionService() {
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     pushWidgetUpdate(player)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val item = player.currentMediaItem
+                    val uri = item?.localConfiguration?.uri
+                    val cause = error.cause
+                    Log.e(
+                        TAG_PLAYBACK,
+                        "Playback error: code=${error.errorCodeName}(${error.errorCode}), " +
+                            "uri=$uri, cause=${cause?.javaClass?.name}: ${cause?.message}",
+                        error,
+                    )
+                    if (cause != null) {
+                        Log.e(TAG_PLAYBACK, "Playback error root cause stack:", cause)
+                    }
                 }
             },
         )
@@ -300,24 +320,53 @@ class PlaybackService : MediaSessionService() {
 
     @OptIn(UnstableApi::class)
     private fun createExtractorsFactory(): ExtractorsFactory {
-        val candidates = listOf(
+        val base = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+
+        // Log native APE library availability (libapeJNI.so / MACLib) for diagnostics
+        runCatching {
+            val libCls = Class.forName("io.github.eugenedibtsev.media3.ape.ApeLibrary")
+            val available = libCls.getMethod("isAvailable").invoke(null) as? Boolean ?: false
+            val macVer = if (available) {
+                libCls.getMethod("getMacLibVersion").invoke(null) as? String
+            } else {
+                null
+            }
+            if (available) {
+                Log.i(TAG_PLAYBACK, "APE native decoder ready: libapeJNI.so loaded (MACLib=$macVer)")
+            } else {
+                Log.e(TAG_PLAYBACK, "APE native decoder unavailable: ApeLibrary.isAvailable() == false (check libapeJNI.so packaging)")
+            }
+        }.onFailure { err ->
+            Log.w(TAG_PLAYBACK, "ApeLibrary class not found on classpath (media3-decoder-ape.aar missing?): ${err.javaClass.simpleName}: ${err.message}")
+        }
+
+        // Prefer ApeSupport.extractorsFactory(base) so ApeExtractor runs first while preserving base CBR seeking config
+        val supportCandidates = listOf(
             "io.github.eugenedibtsev.media3.ape.ApeSupport",
             "io.github.eugenedibtsev.media3.decoder.ape.ApeSupport",
         )
-        for (clsName in candidates) {
+        for (clsName in supportCandidates) {
             val factory = runCatching {
-                Class.forName(clsName)
-                    .getMethod("extractorsFactory")
-                    .invoke(null) as? ExtractorsFactory
+                val cls = Class.forName(clsName)
+                runCatching {
+                    cls.getMethod("extractorsFactory", ExtractorsFactory::class.java)
+                        .invoke(null, base) as? ExtractorsFactory
+                }.getOrNull() ?: (cls.getMethod("extractorsFactory").invoke(null) as? ExtractorsFactory)
+            }.onFailure { err ->
+                Log.w(TAG_PLAYBACK, "Failed to invoke $clsName.extractorsFactory: ${err.javaClass.simpleName}: ${err.message}")
             }.getOrNull()
             if (factory != null) {
-                if (factory is DefaultExtractorsFactory) {
-                    factory.setConstantBitrateSeekingEnabled(true)
-                }
+                Log.i(TAG_PLAYBACK, "Registered APE ExtractorsFactory via $clsName (${factory.javaClass.name})")
                 return factory
             }
         }
-        return DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+
+        Log.w(TAG_PLAYBACK, "Falling back to DefaultExtractorsFactory without ApeExtractor")
+        return base
+    }
+
+    companion object {
+        private const val TAG_PLAYBACK = "PureMusicPlayback"
     }
 }
 

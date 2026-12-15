@@ -41,7 +41,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import com.puremusic.player.data.model.MiniPlayerStyle
 import com.puremusic.player.ui.theme.LocalMiniPlayerHeightDp
 import com.puremusic.player.ui.theme.LocalMiniPlayerStyle
+import com.puremusic.player.ui.theme.LocalModularTheme
 import kotlinx.coroutines.isActive
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -189,14 +190,10 @@ fun SongRowItem(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val density = LocalLayoutDensity.current
-    val ext = song.filePath.substringAfterLast('.', "").lowercase(Locale.US)
-    val isLossless = ext in setOf("flac", "wav", "alac", "ape", "dsd", "aiff")
-    val badgeText = if (isLossless) "SQ" else "HQ"
-    val badgeColor = if (isLossless) Color(0xFF0D9488) else Color(0xFFD97706)
     val subLine = if (song.album.isNotBlank() && !song.album.equals(song.title, ignoreCase = true) && song.album != "未知专辑") {
-        "${song.artist} - ${song.album}"
+        "${song.artist} · ${song.album}"
     } else {
-        "${song.artist} · ${formatDuration(song.durationMs)}"
+        song.artist
     }
 
     Row(
@@ -278,39 +275,17 @@ fun SongRowItem(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(3.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(badgeColor.copy(alpha = 0.14f))
-                        .padding(horizontal = 3.5.dp, vertical = 0.8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.sp,
-                            lineHeight = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = badgeColor,
-                    )
-                }
-                Text(
-                    text = subLine,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = subLine,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         Box {
@@ -351,7 +326,7 @@ fun SongRowItem(
                     text = { Text("添加到歌单") },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.PlaylistAdd,
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
                             contentDescription = null,
                         )
                     },
@@ -446,6 +421,18 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier,
 ) {
     val song = playerState.currentSong ?: return
+    val modularSpec = LocalModularTheme.current
+    if (modularSpec != null) {
+        ModularMiniPlayerBar(
+            spec = modularSpec,
+            playerState = playerState,
+            onOpenNowPlaying = onOpenNowPlaying,
+            onTogglePlayPause = onTogglePlayPause,
+            onSkipNext = onSkipNext,
+            modifier = modifier,
+        )
+        return
+    }
     val isFloating = LocalFloatingControls.current
     val style = LocalMiniPlayerStyle.current
     val barHeightDp = LocalMiniPlayerHeightDp.current.coerceIn(48, 68)
